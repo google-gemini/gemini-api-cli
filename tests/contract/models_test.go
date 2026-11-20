@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -206,11 +207,14 @@ func TestModelsGetNotFound(t *testing.T) {
 // TestModelsListPageFlags pins that --page-size and --page-token reach the API
 // as the camelCase query parameters, and that --max-pages needs --all.
 func TestModelsListPageFlags(t *testing.T) {
+	var mu sync.Mutex
 	var gotQuery string
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		mu.Lock()
 		gotQuery = r.URL.RawQuery
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"models": []map[string]any{{"name": "models/gemini-2.5-flash"}}})
 	}))
@@ -221,8 +225,11 @@ func TestModelsListPageFlags(t *testing.T) {
 	if result.err != nil {
 		t.Fatalf("models list failed: %v\nstderr: %s", result.err, result.stderr)
 	}
-	if gotQuery != "pageSize=5&pageToken=abc" {
-		t.Errorf("query = %q, want pageSize=5&pageToken=abc", gotQuery)
+	mu.Lock()
+	query := gotQuery
+	mu.Unlock()
+	if query != "pageSize=5&pageToken=abc" {
+		t.Errorf("query = %q, want pageSize=5&pageToken=abc", query)
 	}
 
 	requests.Store(0)

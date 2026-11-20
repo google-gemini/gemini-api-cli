@@ -265,14 +265,14 @@ func TestImageArtifactOutput(t *testing.T) {
 func TestImageConversationalEditingAndOutputFormat(t *testing.T) {
 	const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYAAAAAMAAVCiT19+AAAAAElFTkSuQmCC"
 	requests := make(chan []byte, 4)
-	turn := 0
+	var turn atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		requests <- b
-		turn++
+		tNum := turn.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"id":"int-turn-%d","object":"interaction","status":"completed","model":"gemini-nano-banana-2.1",`+
-			`"steps":[{"type":"model_output","content":[{"type":"image","data":"%s","mime_type":"image/png"}]}]}`, turn, pngB64)
+			`"steps":[{"type":"model_output","content":[{"type":"image","data":"%s","mime_type":"image/png"}]}]}`, tNum, pngB64)
 	}))
 	defer server.Close()
 
@@ -390,15 +390,15 @@ func TestImageConversationalEditingAndOutputFormat(t *testing.T) {
 func TestVideoConversationalEditingAndOutputFormat(t *testing.T) {
 	const videoB64 = "dmlkZW8tYnl0ZXM=" // "video-bytes"
 	posts := make(chan []byte, 4)
-	turn := 0
+	var turn atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/interactions"):
 			b, _ := io.ReadAll(r.Body)
 			posts <- b
-			turn++
-			fmt.Fprintf(w, `{"id":"int-vid-%d","object":"interaction","status":"in_progress","model":"gemini-omni-1.2-flash"}`, turn)
+			tNum := turn.Add(1)
+			fmt.Fprintf(w, `{"id":"int-vid-%d","object":"interaction","status":"in_progress","model":"gemini-omni-1.2-flash"}`, tNum)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/interactions/int-vid-"):
 			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 			fmt.Fprintf(w, `{"id":%q,"object":"interaction","status":"completed","model":"gemini-omni-1.2-flash",`+
@@ -551,7 +551,7 @@ func TestImageArtifactMissingContent(t *testing.T) {
 
 	t.Run("uri-download", func(t *testing.T) {
 		var server *httptest.Server
-		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/asset.png" {
 				w.Header().Set("Content-Type", "image/png")
 				_, _ = w.Write([]byte("\x89PNG\r\n\x1a\npayload"))
@@ -560,6 +560,7 @@ func TestImageArtifactMissingContent(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"id":"int-4","status":"completed","steps":[{"type":"model_output","content":[{"type":"image","uri":"%s/asset.png"}]}]}`, server.URL)
 		}))
+		server.Start()
 		defer server.Close()
 		dir := t.TempDir()
 		args := []string{"--server-url", server.URL, "--api-version", "v1beta", "--no-interactive", "--no-retries", "--color", "never", "--api-key", "test", "image", "a lighthouse"}
