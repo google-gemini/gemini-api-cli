@@ -24,6 +24,7 @@ ARG GEMINI_API_CLI_PKG="github.com/google-gemini/gemini-api-cli/cmd/gemini-api@m
 ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOARCH=${TARGETARCH} \
+    GOPATH=/gopath \
     GOTOOLCHAIN=auto
 
 RUN go install -trimpath -ldflags="-s -w" "${GEMINI_API_CLI_PKG}"
@@ -48,7 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && mkdir -p /workspace \
   && chown -R 1000:1000 /workspace /home/agent
 
-COPY --from=builder /go/bin/gemini-api /usr/local/bin/gemini-api
+COPY --from=builder /gopath/bin/gemini-api /usr/local/bin/gemini-api
 
 ENV HOME=/home/agent \
     PATH="/usr/local/bin:/usr/bin:/bin" \

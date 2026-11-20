@@ -34,10 +34,11 @@ ARG GEMINI_API_CLI_PKG="github.com/google-gemini/gemini-api-cli/cmd/gemini-api@m
 ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOARCH=${TARGETARCH} \
+    GOPATH=/gopath \
     GOTOOLCHAIN=auto
 RUN go install -trimpath -ldflags="-s -w" "${GEMINI_API_CLI_PKG}" \
     && mkdir -p /out \
-    && (cp /go/bin/gemini-api /out/gemini-api 2>/dev/null || cp "/go/bin/linux_${TARGETARCH}/gemini-api" /out/gemini-api)
+    && (cp /gopath/bin/gemini-api /out/gemini-api 2>/dev/null || cp "/gopath/bin/linux_${TARGETARCH}/gemini-api" /out/gemini-api)
 
 FROM docker.io/library/ubuntu:24.04
 RUN apt-get -o APT::Sandbox::User=root update \
