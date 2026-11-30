@@ -1467,7 +1467,7 @@ func UnmarshalServerEventBatchJSON(data []byte) (*ServerEventBatch, error) {
 			out.InteractionReconnected = &InteractionReconnectedEvent{
 				NextInputSeqNum: nextIn,
 			}
-		case "function_invocation":
+		case "function_invocation", "function_call":
 			out.Events = append(out.Events, &ServerEvent{
 				SeqNum:          seqNum,
 				TimestampMicros: tsMicros,

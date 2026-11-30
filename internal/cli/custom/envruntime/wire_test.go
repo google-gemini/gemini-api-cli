@@ -933,9 +933,12 @@ func TestEventBatchJSONRoundTripAndWSCloseMapping(t *testing.T) {
 		t.Errorf("UnmarshalServerEventBatchJSON(srvMulti).Events[0].Payload = %+v, want FunctionInvocation{Name:\"read_file\"}", decSrvMulti.Events[0].Payload)
 	}
 
-	// Golden literal JSON server events: interaction.complete, step.start, interaction.status_update, string error.code, and bare error object.
+	// Golden literal JSON server events: interaction.complete, function_call, step.start, interaction.status_update, string error.code, and bare error object.
 	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"event_type":"interaction.complete","status":{"code":0,"message":"ok"}}`)); err != nil || b.InteractionCompleted == nil {
 		t.Errorf("UnmarshalServerEventBatchJSON(interaction.complete) = (%+v, %v), want non-nil InteractionCompleted", b, err)
+	}
+	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"event_type":"function_call","seq_num":"13","timestamp_micros":"456","call_id":"call_fc_1","name":"execute_bash","arguments":{"command":"echo hi"}}`)); err != nil || len(b.Events) != 1 || b.Events[0].SeqNum != 13 || b.Events[0].TimestampMicros != 456 || b.Events[0].Payload.FunctionInvocation == nil || b.Events[0].Payload.FunctionInvocation.CallID != "call_fc_1" || b.Events[0].Payload.FunctionInvocation.Name != "execute_bash" || b.Events[0].Payload.FunctionInvocation.Arguments["command"] != "echo hi" {
+		t.Errorf("UnmarshalServerEventBatchJSON(function_call) = (%+v, %v), want seq=13 ts=456 call_id=\"call_fc_1\" name=\"execute_bash\" command=\"echo hi\"", b, err)
 	}
 	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"event_type":"step.start","seq_num":"14","step":{"type":"function_call","id":"call_99","name":"execute_bash","arguments":{"command":"ls"}}}`)); err != nil || len(b.Events) != 1 || b.Events[0].SeqNum != 14 || b.Events[0].Payload.FunctionInvocation == nil || b.Events[0].Payload.FunctionInvocation.CallID != "call_99" || b.Events[0].Payload.FunctionInvocation.Name != "execute_bash" {
 		t.Errorf("UnmarshalServerEventBatchJSON(step.start) = (%+v, %v), want seq=14 call_id=\"call_99\" name=\"execute_bash\"", b, err)
