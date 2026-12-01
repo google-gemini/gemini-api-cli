@@ -38,8 +38,8 @@ var listExecutionsCmdMeta = []flagutil.FlagMeta{
 func initListExecutionsCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list-executions [id]",
-		Short:   "List executions for a trigger",
-		Long:    "Lists executions for a trigger.",
+		Short:   "[Experimental] List executions for a trigger",
+		Long:    "[Experimental] Lists executions for a trigger. Triggers are experimental and may change in future versions.",
 		Example: "  gemini-api triggers list-executions --id TRIGGER_ID",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runListExecutionsCmd,

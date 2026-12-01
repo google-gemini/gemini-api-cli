@@ -36,8 +36,8 @@ var runCmdMeta = []flagutil.FlagMeta{
 func initRunCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "run [id]",
-		Short:   "Run a trigger immediately",
-		Long:    "Runs a trigger immediately.",
+		Short:   "[Experimental] Run a trigger immediately",
+		Long:    "[Experimental] Runs a trigger immediately. Triggers are experimental and may change in future versions.",
 		Example: "  gemini-api triggers run --id TRIGGER_ID",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runRunCmd,

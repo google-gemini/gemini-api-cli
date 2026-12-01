@@ -24,8 +24,8 @@ import (
 func InitTriggersRoot(parent *cobra.Command) error {
 	var TriggersCmd = &cobra.Command{
 		Use:         "triggers",
-		Short:       "Schedule and manage cron triggers that run managed agents",
-		Long:        "Schedule and manage cron triggers that run managed agents",
+		Short:       "[Experimental] Schedule and manage cron triggers that run managed agents",
+		Long:        "[Experimental] Schedule and manage cron triggers that run managed agents.\n\nExperimental: Triggers are experimental and may change in future versions.",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"speakeasy_cli_group": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
