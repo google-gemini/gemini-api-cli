@@ -17,6 +17,8 @@
 package agents
 
 import (
+	"time"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
@@ -24,12 +26,36 @@ import (
 type AgentUpdate struct {
 	// Configuration parameters for the agent.
 	AgentConfig *AgentConfig `json:"agent_config,omitzero"`
+	// Output only. The resource name of the AI Application provisioned for this
+	// agent.
+	AiApplication *string `json:"ai_application,omitzero"`
 	// The base agent to extend.
 	BaseAgent *string `json:"base_agent,omitzero"`
 	// The environment configuration for the agent.
 	BaseEnvironment *BaseEnvironment `json:"base_environment,omitzero"`
+	// Output only. The time the agent was created.
+	Created *time.Time `json:"created,omitzero"`
 	// Agent description for developers to quickly read and understand.
 	Description *string `json:"description,omitzero"`
+	// Output only. The resolved Agent Identity (SPIFFE principal) of the agent.
+	EffectiveIdentity *string `json:"effective_identity,omitzero"`
+	// Agent-level memory settings for a Vertex agent.
+	MemoryConfig *AgentMemoryConfig `json:"memory_config,omitzero"`
+	// Optional. The metadata for the agent.
+	Metadata map[string]string `json:"metadata,omitzero"`
+	// Selects the model configuration for a Vertex agent.
+	ModelConfig *AgentModelConfig `json:"model_config,omitzero"`
+	// The resource name of the agent.
+	// Format: `projects/{project}/locations/{location}/agents/{agent}`.
+	Name *string `json:"name,omitzero"`
+	// Output only. The object type of the resource (always `"agent"`).
+	Object *string `json:"object,omitzero"`
+	// Observability settings for a Vertex agent's sessions.
+	ObservabilityConfig *ObservabilityConfig `json:"observability_config,omitzero"`
+	// The persona (presentation) of a Vertex agent.
+	Persona *Persona `json:"persona,omitzero"`
+	// Operational state of a Vertex agent.
+	Status *AgentStatus `json:"status,omitzero"`
 	// System instruction for the agent.
 	SystemInstruction *string `json:"system_instruction,omitzero"`
 	// Optional template version the agent is instantiated from
@@ -37,6 +63,8 @@ type AgentUpdate struct {
 	Template *string `json:"template,omitzero"`
 	// The tools available to the agent.
 	Tools []AgentTool `json:"tools,omitzero"`
+	// Output only. The time the agent was last updated.
+	Updated *time.Time `json:"updated,omitzero"`
 }
 
 func (a AgentUpdate) MarshalJSON() ([]byte, error) {
@@ -57,6 +85,13 @@ func (a *AgentUpdate) GetAgentConfig() *AgentConfig {
 	return a.AgentConfig
 }
 
+func (a *AgentUpdate) GetAiApplication() *string {
+	if a == nil {
+		return nil
+	}
+	return a.AiApplication
+}
+
 func (a *AgentUpdate) GetBaseAgent() *string {
 	if a == nil {
 		return nil
@@ -71,11 +106,81 @@ func (a *AgentUpdate) GetBaseEnvironment() *BaseEnvironment {
 	return a.BaseEnvironment
 }
 
+func (a *AgentUpdate) GetCreated() *time.Time {
+	if a == nil {
+		return nil
+	}
+	return a.Created
+}
+
 func (a *AgentUpdate) GetDescription() *string {
 	if a == nil {
 		return nil
 	}
 	return a.Description
+}
+
+func (a *AgentUpdate) GetEffectiveIdentity() *string {
+	if a == nil {
+		return nil
+	}
+	return a.EffectiveIdentity
+}
+
+func (a *AgentUpdate) GetMemoryConfig() *AgentMemoryConfig {
+	if a == nil {
+		return nil
+	}
+	return a.MemoryConfig
+}
+
+func (a *AgentUpdate) GetMetadata() map[string]string {
+	if a == nil {
+		return nil
+	}
+	return a.Metadata
+}
+
+func (a *AgentUpdate) GetModelConfig() *AgentModelConfig {
+	if a == nil {
+		return nil
+	}
+	return a.ModelConfig
+}
+
+func (a *AgentUpdate) GetName() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Name
+}
+
+func (a *AgentUpdate) GetObject() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Object
+}
+
+func (a *AgentUpdate) GetObservabilityConfig() *ObservabilityConfig {
+	if a == nil {
+		return nil
+	}
+	return a.ObservabilityConfig
+}
+
+func (a *AgentUpdate) GetPersona() *Persona {
+	if a == nil {
+		return nil
+	}
+	return a.Persona
+}
+
+func (a *AgentUpdate) GetStatus() *AgentStatus {
+	if a == nil {
+		return nil
+	}
+	return a.Status
 }
 
 func (a *AgentUpdate) GetSystemInstruction() *string {
@@ -97,4 +202,11 @@ func (a *AgentUpdate) GetTools() []AgentTool {
 		return nil
 	}
 	return a.Tools
+}
+
+func (a *AgentUpdate) GetUpdated() *time.Time {
+	if a == nil {
+		return nil
+	}
+	return a.Updated
 }

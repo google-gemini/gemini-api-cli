@@ -29,13 +29,25 @@ import (
 
 var createCmdMeta = []flagutil.FlagMeta{
 	{FlagName: "agent-config", Shorthand: "a", FieldPath: "Body.AgentConfig", Kind: flagutil.FlagKindUnion, Union: &flagutil.UnionMeta{Discriminated: false, Optional: true, TypeDescription: "JSON value (one of: { \"max_total_tokens\": string, \"model\": string })"}},
+	{FlagName: "ai-application", FieldPath: "Body.AiApplication", Kind: flagutil.FlagKindString, Optional: true, Description: "Output only. The resource name of the AI Application provisioned for this\nagent."},
 	{FlagName: "base-agent", FieldPath: "Body.BaseAgent", Kind: flagutil.FlagKindString, Optional: true, Description: "The base agent to extend."},
 	{FlagName: "base-environment", FieldPath: "Body.BaseEnvironment", Kind: flagutil.FlagKindUnion, Union: &flagutil.UnionMeta{Discriminated: false, Optional: true, TypeDescription: "JSON value (one of: { \"custom_config\": object, \"env\": object, \"environment_id\": string, \"mode\": string, ... } | string)"}},
+	{FlagName: "created", Shorthand: "c", FieldPath: "Body.Created", Kind: flagutil.FlagKindDateTime, Optional: true, Description: "Output only. The time the agent was created."},
 	{FlagName: "description", FieldPath: "Body.Description", Kind: flagutil.FlagKindString, Optional: true, Description: "Agent description for developers to quickly read and understand."},
+	{FlagName: "effective-identity", Shorthand: "e", FieldPath: "Body.EffectiveIdentity", Kind: flagutil.FlagKindString, Optional: true, Description: "Output only. The resolved Agent Identity (SPIFFE principal) of the agent."},
 	{FlagName: "id", Shorthand: "i", FieldPath: "Body.ID", Kind: flagutil.FlagKindString, Required: true, Description: "The unique identifier for the agent. [required]"},
+	{FlagName: "memory-config", FieldPath: "Body.MemoryConfig", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"memory_config,omitempty"`, Description: "Agent-level memory settings for a Vertex agent."},
+	{FlagName: "metadata", FieldPath: "Body.Metadata", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"metadata,omitempty"`, Description: "Optional. The metadata for the agent."},
+	{FlagName: "model-config", FieldPath: "Body.ModelConfig", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"model_config,omitempty"`, Description: "Selects the model configuration for a Vertex agent."},
+	{FlagName: "name", Shorthand: "n", FieldPath: "Body.Name", Kind: flagutil.FlagKindString, Optional: true, Description: "The resource name of the agent.\nFormat: 'projects/{project}/locations/{location}/agents/{agent}'."},
+	{FlagName: "object", FieldPath: "Body.Object", Kind: flagutil.FlagKindString, Optional: true, Description: "Output only. The object type of the resource (always '\"agent\"')."},
+	{FlagName: "observability-config", FieldPath: "Body.ObservabilityConfig", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"observability_config,omitempty"`, Description: "Observability settings for a Vertex agent's sessions."},
+	{FlagName: "persona", Shorthand: "p", FieldPath: "Body.Persona", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"persona,omitempty"`, Description: "The persona (presentation) of a Vertex agent."},
+	{FlagName: "status", FieldPath: "Body.Status", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"status,omitempty"`, Description: "Operational state of a Vertex agent."},
 	{FlagName: "system-instruction", Shorthand: "s", FieldPath: "Body.SystemInstruction", Kind: flagutil.FlagKindString, Optional: true, Description: "System instruction for the agent."},
 	{FlagName: "template", FieldPath: "Body.Template", Kind: flagutil.FlagKindString, Optional: true, Description: "Optional template version the agent is instantiated from\n(e.g. \"video-agent@v1\" or \"video-agent@latest\")."},
 	{FlagName: "tools", Shorthand: "t", FieldPath: "Body.Tools", Kind: flagutil.FlagKindJSON, Optional: true, Annotations: `json:"tools,omitempty"`, Description: "The tools available to the agent. (JSON array)"},
+	{FlagName: "updated", Shorthand: "u", FieldPath: "Body.Updated", Kind: flagutil.FlagKindDateTime, Optional: true, Description: "Output only. The time the agent was last updated."},
 }
 
 // initCreateCmd initializes the create command.
