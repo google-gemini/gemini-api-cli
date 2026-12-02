@@ -32,14 +32,14 @@ func InitIntentAgentRun(parent *cobra.Command) error {
 		Use:     "run [input]",
 		Short:   "Run an interaction with a Gemini model or a managed agent",
 		Long:    "Run one interaction with a Gemini model (--model, the default) or a\nmanaged agent (--agent); the two flag sets are mutually exclusive.\nStreams text as it arrives; --stream=false returns one complete\ninteraction. --body takes the exact request JSON (\"model\"/\"agent\" picks the variant).\n\nArguments:\n  <input>  Prompt or task to send\n\nRequest variants: Agent (--agent), Model (--model; default).\nVariant-specific flags cannot be combined.",
-		Example: "  gemini-api agent run \"Analyze market trends for Q3\" --agent deep-research-preview-04-2026\n  gemini-api agent run \"Write a detailed research report on solar batteries\" --background\n  gemini-api agent run \"Explain the difference between concurrency and parallelism\" --model gemini-4-hydrogen",
+		Example: "  gemini-api agent run \"Analyze market trends for Q3\" --agent deep-research-preview-04-2026\n  gemini-api agent run \"Write a detailed research report on solar batteries\" --background\n  gemini-api agent run \"Explain the difference between concurrency and parallelism\" --model gemini-4-neon",
 		Args:    cobra.ArbitraryArgs,
 		RunE:    runIntentAgentRunCmd,
 		Annotations: map[string]string{
 			"speakeasy_operation":            "CreateInteraction",
 			flagutil.AnnotationWholeBodyFlag: "body",
 			"speakeasy_strict_body_keys":     "true",
-			"speakeasy_help_defaults":        "model gemini-4-hydrogen · stream true",
+			"speakeasy_help_defaults":        "model gemini-4-neon · stream true",
 			"speakeasy_help_escalate":        "exact request JSON via --body @request.json (schema with --schema)",
 			"speakeasy_outcome":              "{\"statePointer\":\"/status\",\"streamStatePointers\":[\"/data/status\",\"/data/interaction/status\"],\"states\":{\"budget_exceeded\":\"success\",\"cancelled\":\"failure\",\"completed\":\"success\",\"failed\":\"failure\",\"in_progress\":\"pending\",\"incomplete\":\"success\",\"queued\":\"pending\",\"requires_action\":\"handoff\",\"requires_continuation\":\"continue\"},\"errorPointer\":\"/errors\",\"errorMessageField\":\"message\"}",
 			"speakeasy_continuation":         "{\"bind\":[{\"pointer\":\"/continuation_token\",\"streamPointers\":[\"/data/continuation_token\",\"/data/interaction/continuation_token\"],\"to\":\"$.continuation_token\",\"toPath\":[\"continuation_token\"],\"streamAuthoritativeWhen\":{\"pointer\":\"/data/event_type\",\"equals\":\"interaction.completed\"},\"flag\":\"continuation-token\"},{\"pointer\":\"/id\",\"streamPointers\":[\"/data/interaction_id\",\"/data/interaction/id\"],\"to\":\"$.previous_interaction_id\",\"toPath\":[\"previous_interaction_id\"],\"optional\":true,\"unlessRequest\":{\"pointer\":\"/store\",\"equals\":false},\"flag\":\"previous-interaction-id\"}],\"omit\":[{\"name\":\"$.input\",\"path\":[\"input\"],\"unlessRequest\":{\"pointer\":\"/store\",\"equals\":false\x7d\x7d],\"unlessRequest\":[{\"pointer\":\"/background\",\"equals\":true},{\"pointer\":\"/agent\",\"exists\":true}],\"merge\":[\"/steps\"],\"mergeDropLeadingWhere\":[{\"pointer\":\"/steps\",\"field\":\"type\",\"equals\":\"user_input\"}],\"sum\":[\"/usage/total_input_tokens\",\"/usage/total_output_tokens\",\"/usage/total_thought_tokens\",\"/usage/total_tool_use_tokens\",\"/usage/total_cached_tokens\",\"/usage/total_tokens\"],\"keepFirst\":[{\"pointer\":\"/previous_interaction_id\"},{\"pointer\":\"/created\"},{\"pointer\":\"/input\"},{\"pointer\":\"/usage/initial_input_tokens\",\"fallback\":\"/usage/total_input_tokens\"}],\"collect\":[{\"to\":\"/continuation_ids\",\"from\":[\"/continuation_ids\",\"/id\"],\"unique\":true}],\"sumBy\":[{\"pointer\":\"/usage/input_tokens_by_modality\",\"key\":\"modality\",\"value\":\"tokens\"},{\"pointer\":\"/usage/output_tokens_by_modality\",\"key\":\"modality\",\"value\":\"tokens\"},{\"pointer\":\"/usage/cached_tokens_by_modality\",\"key\":\"modality\",\"value\":\"tokens\"},{\"pointer\":\"/usage/tool_use_tokens_by_modality\",\"key\":\"modality\",\"value\":\"tokens\"},{\"pointer\":\"/usage/grounding_tool_count\",\"key\":\"type\",\"value\":\"count\"}],\"maxHops\":10}",
@@ -83,7 +83,7 @@ func InitIntentAgentRun(parent *cobra.Command) error {
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("model", "m", "", "Model to run (see \"gemini-api models\") (e.g. gemma-4-26b-a4b-it, gemma-4-31b-it, gemini-flash-latest, gemini-flash-lite-latest, ..., default: gemini-4-hydrogen)")
+	cmd.Flags().StringP("model", "m", "", "Model to run (see \"gemini-api models\") (e.g. gemma-4-26b-a4b-it, gemma-4-31b-it, gemini-flash-latest, gemini-flash-lite-latest, ..., default: gemini-4-neon)")
 	flagutil.MarkRequestInput(cmd, "model")
 	_ = flagutil.AnnotatePromptFlag(cmd, "model", flagutil.PromptFlagSpec{
 		Required: false,

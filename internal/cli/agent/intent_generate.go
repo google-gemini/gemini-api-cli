@@ -32,8 +32,8 @@ import (
 func InitIntentGenerate(parent *cobra.Command) error {
 	cmd := &cobra.Command{
 		Use:     "generate [prompt]",
-		Short:   "Text & multimodal generation (gemini-4-hydrogen)",
-		Long:    "Send a prompt to a Gemini model and stream text deltas to stdout. Uses the\nschema's default model (gemini-4-hydrogen) unless --model or --body names one\n(--stream=false returns one complete interaction; --output-format json shows\nthe raw NDJSON event stream). Full request control: \"gemini-api agent run\".\n\nArguments:\n  <prompt>  Prompt to send to the model",
+		Short:   "Text & multimodal generation (gemini-4-neon)",
+		Long:    "Send a prompt to a Gemini model and stream text deltas to stdout. Uses the\nschema's default model (gemini-4-neon) unless --model or --body names one\n(--stream=false returns one complete interaction; --output-format json shows\nthe raw NDJSON event stream). Full request control: \"gemini-api agent run\".\n\nArguments:\n  <prompt>  Prompt to send to the model",
 		Example: "  gemini-api generate \"Write a haiku about APIs\" --model gemini-pro-latest\n  gemini-api generate \"Explain concurrency in one sentence\"",
 		Args:    cobra.ArbitraryArgs,
 		RunE:    runIntentGenerateCmd,
@@ -41,7 +41,7 @@ func InitIntentGenerate(parent *cobra.Command) error {
 			"speakeasy_operation":            "CreateInteraction",
 			flagutil.AnnotationWholeBodyFlag: "body",
 			"speakeasy_strict_body_keys":     "true",
-			"speakeasy_help_defaults":        "model gemini-4-hydrogen · streams the reply (--stream=false for one result)",
+			"speakeasy_help_defaults":        "model gemini-4-neon · streams the reply (--stream=false for one result)",
 			"speakeasy_help_learn":           "https://aistudio.google.com/docs/text-generation",
 			"speakeasy_help_escalate":        "full request control via gemini-api agent run",
 			"speakeasy_outcome":              "{\"statePointer\":\"/status\",\"streamStatePointers\":[\"/data/status\",\"/data/interaction/status\"],\"states\":{\"budget_exceeded\":\"success\",\"cancelled\":\"failure\",\"completed\":\"success\",\"failed\":\"failure\",\"in_progress\":\"pending\",\"incomplete\":\"success\",\"queued\":\"pending\",\"requires_action\":\"handoff\",\"requires_continuation\":\"continue\"},\"errorPointer\":\"/errors\",\"errorMessageField\":\"message\"}",
@@ -66,7 +66,7 @@ func InitIntentGenerate(parent *cobra.Command) error {
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("model", "m", "", "Model to use (see \"gemini-api models\") (e.g. gemma-4-26b-a4b-it, gemma-4-31b-it, gemini-flash-latest, gemini-flash-lite-latest, ..., default: gemini-4-hydrogen)")
+	cmd.Flags().StringP("model", "m", "", "Model to use (see \"gemini-api models\") (e.g. gemma-4-26b-a4b-it, gemma-4-31b-it, gemini-flash-latest, gemini-flash-lite-latest, ..., default: gemini-4-neon)")
 	flagutil.MarkRequestInput(cmd, "model")
 	_ = flagutil.AnnotatePromptFlag(cmd, "model", flagutil.PromptFlagSpec{
 		Required: false,

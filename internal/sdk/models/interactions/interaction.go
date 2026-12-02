@@ -517,7 +517,7 @@ type Interaction struct {
 	// Label values are optional. Label keys must start with a letter.
 	Labels map[string]string `json:"labels,omitzero"`
 	// The model that will complete your prompt.\n\nSee [models](https://aistudio.google.com/docs/models) for additional details.
-	Model *Model `default:"gemini-4-hydrogen" json:"model"`
+	Model *Model `default:"gemini-4-neon" json:"model"`
 	// An audio content block.
 	OutputAudio *AudioContent `json:"output_audio,omitzero"`
 	// An image content block.
