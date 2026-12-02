@@ -72,8 +72,9 @@ const (
 )
 
 var (
-	validIdentifierRe     = regexp.MustCompile(`^[a-zA-Z0-9._:\-]+$`)
-	leaseTokenJSONPattern = regexp.MustCompile(`("(?:lease_token|environment_key)"\s*:\s*)"(?:\\.|[^"\\\r\n])*"?`)
+	validIdentifierRe            = regexp.MustCompile(`^[a-zA-Z0-9._:\-]+$`)
+	leaseTokenJSONPattern        = regexp.MustCompile(`("(?:lease_token|environment_key)"\s*:\s*)"(?:\\.|[^"\\\r\n])*"?`)
+	escapedLeaseTokenJSONPattern = regexp.MustCompile(`(\\"(?:lease_token|environment_key)\\"\s*:\s*)\\"(?:\\\\(?:\\\\|\\"|[^"\\\r\n])|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\"|\\{1,3})?`)
 )
 
 // IsValidIdentifier reports whether s is a safe resource identifier without path traversal segments.
@@ -143,7 +144,8 @@ type HTTPStreamDialer func(ctx context.Context, endpoint string, headers http.He
 
 // RedactSecretsInString replaces any JSON "lease_token" or "environment_key" string values in s with "[REDACTED]".
 func RedactSecretsInString(s string) string {
-	return leaseTokenJSONPattern.ReplaceAllString(s, `${1}"[REDACTED]"`)
+	redacted := leaseTokenJSONPattern.ReplaceAllString(s, `${1}"[REDACTED]"`)
+	return escapedLeaseTokenJSONPattern.ReplaceAllString(redacted, `${1}\"[REDACTED]\"`)
 }
 
 // TransportError represents an HTTP, WebSocket, or gRPC status failure returned by HTTPClient.
@@ -351,6 +353,7 @@ type leaseTokenRedactor struct {
 
 func (r *leaseTokenRedactor) Write(p []byte) (int, error) {
 	redacted := leaseTokenJSONPattern.ReplaceAll(p, []byte(`${1}"[REDACTED]"`))
+	redacted = escapedLeaseTokenJSONPattern.ReplaceAll(redacted, []byte(`${1}\"[REDACTED]\"`))
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, err := r.inner.Write(redacted); err != nil {

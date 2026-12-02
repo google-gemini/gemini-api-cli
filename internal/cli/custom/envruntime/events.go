@@ -49,12 +49,11 @@ type ClientEvent struct {
 
 // EventPayload carries the typed event union shared by ClientEvent and ServerEvent.
 type EventPayload struct {
-	SubInteractionID   string
-	Step               *Step
-	FunctionInvocation *FunctionInvocation
-	FunctionResult     *FunctionResultEvent
-	CallHookRequest    *CallHookRequest
-	CallHookResponse   *CallHookResponse
+	Step             *Step
+	FunctionCall     *FunctionCallEvent
+	FunctionResult   *FunctionResultEvent
+	CallHookRequest  *CallHookRequest
+	CallHookResponse *CallHookResponse
 }
 
 // Clone returns a deep copy of EventPayload suitable for caching across reconnects.
@@ -85,10 +84,10 @@ func (p *EventPayload) Clone() *EventPayload {
 		}
 		cp.Step = &st
 	}
-	if p.FunctionInvocation != nil {
-		fi := *p.FunctionInvocation
-		fi.Arguments = cloneMap(p.FunctionInvocation.Arguments)
-		cp.FunctionInvocation = &fi
+	if p.FunctionCall != nil {
+		fc := *p.FunctionCall
+		fc.Arguments = cloneMap(p.FunctionCall.Arguments)
+		cp.FunctionCall = &fc
 	}
 	if p.FunctionResult != nil {
 		fr := *p.FunctionResult
@@ -173,8 +172,8 @@ type FunctionResultStep struct {
 	Result  any
 }
 
-// FunctionInvocation represents a top-level server-to-client function call payload.
-type FunctionInvocation struct {
+// FunctionCallEvent represents a top-level server-to-client function call payload.
+type FunctionCallEvent struct {
 	CallID    string
 	Name      string
 	Arguments map[string]any
@@ -209,12 +208,19 @@ type CallHookResponse struct {
 
 // ServerEventBatch represents a batch of inbound server events and stream lifecycle signals.
 type ServerEventBatch struct {
-	Events                 []*ServerEvent
-	AckInputSeqNum         int64
-	InteractionCompleted   *InteractionCompletedEvent
-	InteractionReconnected *InteractionReconnectedEvent
-	ReconnectionRequired   *ReconnectionRequiredEvent
-	Yield                  *YieldEvent
+	Events                  []*ServerEvent
+	AckInputSeqNum          int64
+	InteractionCompleted    *InteractionCompletedEvent
+	InteractionReconnected  *InteractionReconnectedEvent
+	InteractionStatusUpdate *InteractionStatusUpdate
+	ReconnectionRequired    *ReconnectionRequiredEvent
+	Yield                   *YieldEvent
+}
+
+// InteractionStatusUpdate reports an interaction lifecycle status transition.
+type InteractionStatusUpdate struct {
+	InteractionID string
+	Status        string
 }
 
 // ServerEvent represents a sequenced inbound event from the server.
@@ -261,9 +267,9 @@ func functionResultJSONMap(callID, name string, isError bool, result any) map[st
 	return ev
 }
 
-func functionInvocationJSONMap(callID, name string, args map[string]any) map[string]any {
+func functionCallJSONMap(callID, name string, args map[string]any) map[string]any {
 	ev := map[string]any{
-		"event_type": "function_invocation",
+		"event_type": "function_call",
 		"call_id":    callID,
 		"name":       name,
 	}
@@ -305,14 +311,6 @@ func MarshalClientEventBatchJSON(b *ClientEventBatch) ([]byte, error) {
 			tr := p.Step.ToolResult
 			fr := tr.FunctionResult
 			events = append(events, functionResultJSONMap(tr.CallID, fr.Name, fr.IsError, fr.Result))
-		case p.CallHookResponse != nil:
-			// Preserved for internal test parity; BYOS runtime workers only emit function_result events.
-			events = append(events, map[string]any{
-				"event_type":    "call_hook_response",
-				"request_id":    p.CallHookResponse.RequestID,
-				"empty_result":  p.CallHookResponse.EmptyResult,
-				"error_message": p.CallHookResponse.ErrorMessage,
-			})
 		}
 	}
 	if b.Disconnect != nil {
@@ -337,18 +335,12 @@ func MarshalClientEventBatchJSON(b *ClientEventBatch) ([]byte, error) {
 type rawJSONClientEvent struct {
 	EventType        string          `json:"event_type"`
 	ID               string          `json:"id"`
-	InteractionID    string          `json:"interaction_id"`
 	NextOutputSeqNum json.RawMessage `json:"next_output_seq_num"`
 	Background       bool            `json:"background"`
-	ClientID         string          `json:"client_id"`
 	CallID           string          `json:"call_id"`
 	Name             string          `json:"name"`
 	IsError          bool            `json:"is_error"`
 	Result           any             `json:"result"`
-	RequestID        string          `json:"request_id"`
-	EmptyResult      bool            `json:"empty_result"`
-	ErrorMessage     string          `json:"error_message"`
-	AckOutputSeqNum  json.RawMessage `json:"ack_output_seq_num"`
 }
 
 // UnmarshalClientEventBatchJSON decodes an ExternalClientEventBatch JSON payload into a ClientEventBatch.
@@ -359,18 +351,10 @@ func UnmarshalClientEventBatchJSON(data []byte) (*ClientEventBatch, error) {
 		return out, nil
 	}
 	var wrapper struct {
-		Events          []rawJSONClientEvent `json:"events"`
-		AckOutputSeqNum json.RawMessage      `json:"ack_output_seq_num"`
+		Events []rawJSONClientEvent `json:"events"`
 	}
 	if err := json.Unmarshal(trimmed, &wrapper); err != nil {
 		return nil, err
-	}
-	if len(wrapper.AckOutputSeqNum) > 0 {
-		ack, err := ParseProtoInt64(wrapper.AckOutputSeqNum)
-		if err != nil {
-			return nil, err
-		}
-		out.AckOutputSeqNum = ack
 	}
 	rawEvents := wrapper.Events
 	if len(rawEvents) == 0 {
@@ -382,22 +366,17 @@ func UnmarshalClientEventBatchJSON(data []byte) (*ClientEventBatch, error) {
 	}
 	for _, ev := range rawEvents {
 		switch ev.EventType {
-		case "interaction.connect", "interaction.reconnect":
+		case "interaction.connect":
 			nextOut, err := ParseProtoInt64(ev.NextOutputSeqNum)
 			if err != nil {
 				return nil, err
 			}
-			id := ev.ID
-			if id == "" {
-				id = ev.InteractionID
-			}
 			out.ReconnectInteraction = &ReconnectInteractionEvent{
-				InteractionID:    id,
+				InteractionID:    ev.ID,
 				NextOutputSeqNum: nextOut,
 				Background:       ev.Background,
-				ClientID:         ev.ClientID,
 			}
-		case "function_result", "tool_result":
+		case "function_result":
 			out.Events = append(out.Events, &ClientEvent{
 				Payload: &EventPayload{
 					FunctionResult: &FunctionResultEvent{
@@ -405,16 +384,6 @@ func UnmarshalClientEventBatchJSON(data []byte) (*ClientEventBatch, error) {
 						Name:    ev.Name,
 						IsError: ev.IsError,
 						Result:  ev.Result,
-					},
-				},
-			})
-		case "call_hook_response":
-			out.Events = append(out.Events, &ClientEvent{
-				Payload: &EventPayload{
-					CallHookResponse: &CallHookResponse{
-						RequestID:    ev.RequestID,
-						EmptyResult:  ev.EmptyResult,
-						ErrorMessage: ev.ErrorMessage,
 					},
 				},
 			})
@@ -447,19 +416,12 @@ func MarshalServerEventBatchJSON(b *ServerEventBatch) ([]byte, error) {
 		p := se.Payload
 		var ev map[string]any
 		switch {
-		case p.FunctionInvocation != nil:
-			ev = functionInvocationJSONMap(p.FunctionInvocation.CallID, p.FunctionInvocation.Name, p.FunctionInvocation.Arguments)
+		case p.FunctionCall != nil:
+			ev = functionCallJSONMap(p.FunctionCall.CallID, p.FunctionCall.Name, p.FunctionCall.Arguments)
 		case p.Step != nil && p.Step.ToolCall != nil && p.Step.ToolCall.FunctionCall != nil:
 			tc := p.Step.ToolCall
 			fc := tc.FunctionCall
-			ev = functionInvocationJSONMap(tc.ID, fc.Name, fc.Arguments)
-		case p.CallHookRequest != nil:
-			ev = map[string]any{
-				"event_type": "call_hook_request",
-				"request_id": p.CallHookRequest.RequestID,
-				"name":       p.CallHookRequest.Name,
-				"hook_type":  p.CallHookRequest.HookType,
-			}
+			ev = functionCallJSONMap(tc.ID, fc.Name, fc.Arguments)
 		default:
 			continue
 		}
@@ -468,6 +430,16 @@ func MarshalServerEventBatchJSON(b *ServerEventBatch) ([]byte, error) {
 		}
 		if se.TimestampMicros != 0 {
 			ev["timestamp_micros"] = strconv.FormatInt(se.TimestampMicros, 10)
+		}
+		events = append(events, ev)
+	}
+	if b.InteractionStatusUpdate != nil {
+		ev := map[string]any{
+			"event_type": "interaction.status_update",
+			"status":     b.InteractionStatusUpdate.Status,
+		}
+		if b.InteractionStatusUpdate.InteractionID != "" {
+			ev["interaction_id"] = b.InteractionStatusUpdate.InteractionID
 		}
 		events = append(events, ev)
 	}
@@ -520,39 +492,20 @@ func MarshalServerEventBatchJSON(b *ServerEventBatch) ([]byte, error) {
 }
 
 type rawJSONServerEvent struct {
-	EventType         string          `json:"event_type"`
-	Type              string          `json:"type"`
-	ID                string          `json:"id"`
-	NextInputSeqNum   json.RawMessage `json:"next_input_seq_num"`
-	AckInputSeqNum    json.RawMessage `json:"ack_input_seq_num"`
-	SeqNum            json.RawMessage `json:"seq_num"`
-	TimestampMicros   json.RawMessage `json:"timestamp_micros"`
-	CallID            string          `json:"call_id"`
-	Name              string          `json:"name"`
-	Arguments         map[string]any  `json:"arguments"`
-	RequestID         string          `json:"request_id"`
-	HookType          int32           `json:"hook_type"`
-	InteractionStatus string          `json:"interaction_status"`
-	Step              *struct {
-		Type         string         `json:"type"`
-		ID           string         `json:"id"`
-		CallID       string         `json:"call_id"`
-		Name         string         `json:"name"`
-		Arguments    map[string]any `json:"arguments"`
-		FunctionCall *struct {
-			ID        string         `json:"id"`
-			CallID    string         `json:"call_id"`
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		} `json:"function_call"`
-	} `json:"step"`
-	Status json.RawMessage `json:"status"`
-	Error  *struct {
+	EventType       string          `json:"event_type"`
+	InteractionID   string          `json:"interaction_id"`
+	NextInputSeqNum json.RawMessage `json:"next_input_seq_num"`
+	SeqNum          json.RawMessage `json:"seq_num"`
+	TimestampMicros json.RawMessage `json:"timestamp_micros"`
+	CallID          string          `json:"call_id"`
+	Name            string          `json:"name"`
+	Arguments       map[string]any  `json:"arguments"`
+	Status          json.RawMessage `json:"status"`
+	Error           *struct {
 		Code    json.RawMessage `json:"code"`
 		Status  string          `json:"status"`
 		Message string          `json:"message"`
 	} `json:"error"`
-	Message string `json:"message"`
 }
 
 func parseServerStatus(raw json.RawMessage) (*RPCStatus, string) {
@@ -587,23 +540,23 @@ func parseServerErrorCode(raw json.RawMessage, statusStr string) int {
 			return n
 		}
 		switch strings.ToUpper(candidate) {
-		case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE", "INVALID_REQUEST_ERROR":
+		case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE", "INVALID_REQUEST_ERROR", "INVALID_REQUEST", "PARAMETER_UNKNOWN", "AGENT_MAX_TOKEN_LIMIT":
 			return 3
 		case "DEADLINE_EXCEEDED", "TIMEOUT":
 			return 4
-		case "NOT_FOUND", "NOT_FOUND_ERROR":
+		case "NOT_FOUND", "NOT_FOUND_ERROR", "MODEL_NOT_FOUND":
 			return 5
 		case "ALREADY_EXISTS", "ABORTED":
 			return 10
 		case "PERMISSION_DENIED", "FORBIDDEN", "AUTHORIZATION_ERROR":
 			return 7
-		case "RESOURCE_EXHAUSTED", "RATE_LIMIT_ERROR", "QUOTA_EXCEEDED":
+		case "RESOURCE_EXHAUSTED", "RATE_LIMIT_ERROR", "RATE_LIMIT_EXCEEDED", "TOO_MANY_REQUESTS", "QUOTA_EXCEEDED":
 			return 8
 		case "UNIMPLEMENTED":
 			return 12
-		case "UNAVAILABLE", "OVERLOADED_ERROR":
+		case "UNAVAILABLE", "SERVICE_UNAVAILABLE", "OVERLOADED_ERROR":
 			return 14
-		case "UNAUTHENTICATED", "AUTHENTICATION_ERROR":
+		case "UNAUTHENTICATED", "AUTHENTICATION_ERROR", "AUTHENTICATION":
 			return 16
 		case "INTERNAL", "API_ERROR", "UNKNOWN":
 			return 13
@@ -654,7 +607,7 @@ func UnmarshalServerEventBatchJSON(data []byte) (*ServerEventBatch, error) {
 			return nil, err
 		}
 		switch ev.EventType {
-		case "interaction.connected", "interaction.created", "interaction.reconnected", "interaction.reconnect":
+		case "interaction.connected", "interaction.created":
 			nextIn, err := ParseProtoInt64(ev.NextInputSeqNum)
 			if err != nil {
 				return nil, err
@@ -662,102 +615,46 @@ func UnmarshalServerEventBatchJSON(data []byte) (*ServerEventBatch, error) {
 			out.InteractionReconnected = &InteractionReconnectedEvent{
 				NextInputSeqNum: nextIn,
 			}
-		case "function_invocation":
+		case "function_call":
 			out.Events = append(out.Events, &ServerEvent{
 				SeqNum:          seqNum,
 				TimestampMicros: tsMicros,
 				Payload: &EventPayload{
-					FunctionInvocation: &FunctionInvocation{
+					FunctionCall: &FunctionCallEvent{
 						CallID:    ev.CallID,
 						Name:      ev.Name,
 						Arguments: ev.Arguments,
 					},
 				},
 			})
-		case "step", "step.start":
-			switch {
-			case ev.Step != nil && (ev.Step.Type == "function_call" || ev.Step.FunctionCall != nil):
-				callID := ev.Step.CallID
-				if callID == "" {
-					callID = ev.Step.ID
-				}
-				name := ev.Step.Name
-				args := ev.Step.Arguments
-				if fc := ev.Step.FunctionCall; fc != nil {
-					if callID == "" {
-						if fc.CallID != "" {
-							callID = fc.CallID
-						} else {
-							callID = fc.ID
-						}
-					}
-					if name == "" {
-						name = fc.Name
-					}
-					if args == nil {
-						args = fc.Arguments
-					}
-				}
-				out.Events = append(out.Events, &ServerEvent{
-					SeqNum:          seqNum,
-					TimestampMicros: tsMicros,
-					Payload: &EventPayload{
-						FunctionInvocation: &FunctionInvocation{
-							CallID:    callID,
-							Name:      name,
-							Arguments: args,
-						},
-					},
-				})
-			case ev.Step == nil && ev.Type == "function_call":
-				callID := ev.CallID
-				if callID == "" {
-					callID = ev.ID
-				}
-				out.Events = append(out.Events, &ServerEvent{
-					SeqNum:          seqNum,
-					TimestampMicros: tsMicros,
-					Payload: &EventPayload{
-						FunctionInvocation: &FunctionInvocation{
-							CallID:    callID,
-							Name:      ev.Name,
-							Arguments: ev.Arguments,
-						},
-					},
-				})
-			}
-		case "call_hook_request":
-			out.Events = append(out.Events, &ServerEvent{
-				SeqNum:          seqNum,
-				TimestampMicros: tsMicros,
-				Payload: &EventPayload{
-					CallHookRequest: &CallHookRequest{
-						RequestID: ev.RequestID,
-						Name:      ev.Name,
-						HookType:  ev.HookType,
-					},
-				},
-			})
-		case "interaction.completed", "interaction.complete":
+		case "interaction.completed":
 			rpcStatus, _ := parseServerStatus(ev.Status)
 			out.InteractionCompleted = &InteractionCompletedEvent{
 				Status: rpcStatus,
 			}
+		case "interaction.cancelled":
+			out.InteractionCompleted = &InteractionCompletedEvent{
+				Status: &RPCStatus{Code: 1},
+			}
 		case "interaction.status_update":
 			_, statusStr := parseServerStatus(ev.Status)
-			if statusStr == "" {
-				statusStr = ev.InteractionStatus
+			normStatus := strings.ToLower(strings.TrimSpace(statusStr))
+			if normStatus != "" {
+				out.InteractionStatusUpdate = &InteractionStatusUpdate{
+					InteractionID: ev.InteractionID,
+					Status:        normStatus,
+				}
 			}
-			switch strings.ToLower(strings.TrimSpace(statusStr)) {
+			switch normStatus {
 			case "completed":
 				out.InteractionCompleted = &InteractionCompletedEvent{}
 			case "failed":
 				out.InteractionCompleted = &InteractionCompletedEvent{
-					Status: &RPCStatus{Code: 13, Message: ev.Message},
+					Status: &RPCStatus{Code: 13},
 				}
-			case "cancelled", "canceled":
+			case "cancelled":
 				out.InteractionCompleted = &InteractionCompletedEvent{
-					Status: &RPCStatus{Code: 1, Message: ev.Message},
+					Status: &RPCStatus{Code: 1},
 				}
 			}
 		case "reconnection_required":
@@ -771,18 +668,14 @@ func UnmarshalServerEventBatchJSON(data []byte) (*ServerEventBatch, error) {
 				NextInputSeqNum: nextIn,
 			}
 		case "error":
-			msg := ev.Message
+			var msg string
 			code := 13
 			rpcStatus, statusStr := parseServerStatus(ev.Status)
 			if ev.Error != nil {
-				if ev.Error.Message != "" {
-					msg = ev.Error.Message
-				}
+				msg = ev.Error.Message
 				code = parseServerErrorCode(ev.Error.Code, ev.Error.Status)
 			} else if rpcStatus != nil {
-				if rpcStatus.Message != "" {
-					msg = rpcStatus.Message
-				}
+				msg = rpcStatus.Message
 				if rpcStatus.Code != 0 {
 					code = int(rpcStatus.Code)
 				}
