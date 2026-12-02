@@ -63,8 +63,8 @@ type ListAgentsRequest struct {
 	PageSize *int `queryParam:"style=form,explode=true,name=page_size"`
 	// Page token from a previous agent list call
 	PageToken *string `queryParam:"style=form,explode=true,name=page_token"`
-	// Parent resource to list agents from, as projects/<project>/locations/<location>
-	Parent *string `queryParam:"style=form,explode=true,name=parent"`
+	// Restrict results to agents instantiated from this template (e.g. video-agent, video-agent@v1, or video-agent@latest)
+	Template *string `queryParam:"style=form,explode=true,name=template"`
 }
 
 func (l ListAgentsRequest) MarshalJSON() ([]byte, error) {
@@ -106,11 +106,11 @@ func (l *ListAgentsRequest) GetPageToken() *string {
 	return l.PageToken
 }
 
-func (l *ListAgentsRequest) GetParent() *string {
+func (l *ListAgentsRequest) GetTemplate() *string {
 	if l == nil {
 		return nil
 	}
-	return l.Parent
+	return l.Template
 }
 
 type ListAgentsResponse struct {

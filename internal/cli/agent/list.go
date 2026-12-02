@@ -30,7 +30,7 @@ import (
 var listCmdMeta = []flagutil.FlagMeta{
 	{FlagName: "page-size", FieldPath: "PageSize", Kind: flagutil.FlagKindInt64, Optional: true, Description: "Maximum number of agents to return per page"},
 	{FlagName: "page-token", FieldPath: "PageToken", Kind: flagutil.FlagKindString, Optional: true, Description: "Page token from a previous agent list call"},
-	{FlagName: "parent", FieldPath: "Parent", Kind: flagutil.FlagKindString, Optional: true, Description: "Parent resource to list agents from, as projects/<project>/locations/<location>"},
+	{FlagName: "template", Shorthand: "t", FieldPath: "Template", Kind: flagutil.FlagKindString, Optional: true, Description: "Restrict results to agents instantiated from this template (e.g. video-agent, video-agent@v1, or video-agent@latest)"},
 }
 
 // initListCmd initializes the list command.

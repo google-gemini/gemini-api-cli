@@ -17,6 +17,7 @@
 package agent
 
 import (
+	"github.com/google-gemini/gemini-api-cli/internal/cli/agent/templates"
 	"github.com/google-gemini/gemini-api-cli/internal/usage"
 	"github.com/spf13/cobra"
 )
@@ -36,6 +37,10 @@ func InitAgentRoot(parent *cobra.Command) error {
 		},
 	}
 
+	if err := templates.InitTemplatesRoot(AgentCmd); err != nil {
+		return err
+	}
+
 	if err := initListCmd(AgentCmd); err != nil {
 		return err
 	}
@@ -49,6 +54,10 @@ func InitAgentRoot(parent *cobra.Command) error {
 	}
 
 	if err := initGetCmd(AgentCmd); err != nil {
+		return err
+	}
+
+	if err := initUpdateCmd(AgentCmd); err != nil {
 		return err
 	}
 

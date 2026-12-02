@@ -17,233 +17,8 @@
 package agents
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-
-	"github.com/google-gemini/gemini-api-cli/internal/sdk/models/interactions"
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
-
-type AgentConfigType string
-
-const (
-	AgentConfigTypeAntigravityAgentConfig AgentConfigType = "AntigravityAgentConfig"
-	AgentConfigTypeUnknown                AgentConfigType = "Unknown"
-)
-
-// AgentConfig - Configuration parameters for the agent.
-type AgentConfig struct {
-	AntigravityAgentConfig *interactions.AntigravityAgentConfig `queryParam:"inline" union:"member"`
-	UnknownRaw             json.RawMessage                      `json:"-" union:"unknown"`
-
-	Type AgentConfigType
-}
-
-func CreateAgentConfigAntigravityAgentConfig(antigravityAgentConfig interactions.AntigravityAgentConfig) AgentConfig {
-	typ := AgentConfigTypeAntigravityAgentConfig
-
-	return AgentConfig{
-		AntigravityAgentConfig: &antigravityAgentConfig,
-		Type:                   typ,
-	}
-}
-
-func CreateAgentConfigUnknown(raw json.RawMessage) AgentConfig {
-	return AgentConfig{
-		UnknownRaw: raw,
-		Type:       AgentConfigTypeUnknown,
-	}
-}
-
-func (u AgentConfig) GetUnknownRaw() json.RawMessage {
-	return u.UnknownRaw
-}
-
-func (u AgentConfig) IsUnknown() bool {
-	return u.Type == AgentConfigTypeUnknown
-}
-
-func (u *AgentConfig) UnmarshalJSON(data []byte) error {
-	*u = AgentConfig{}
-
-	var candidates []utils.UnionCandidate
-
-	// Collect all valid candidates
-	var antigravityAgentConfig interactions.AntigravityAgentConfig = interactions.AntigravityAgentConfig{}
-	if err := utils.UnmarshalJSON(data, &antigravityAgentConfig, "", true, nil); err == nil {
-		candidates = append(candidates, utils.UnionCandidate{
-			Type:  AgentConfigTypeAntigravityAgentConfig,
-			Value: &antigravityAgentConfig,
-		})
-	}
-
-	if len(candidates) == 0 {
-		if !json.Valid(data) {
-			return fmt.Errorf("could not unmarshal `%s` into any supported union types for AgentConfig", string(data))
-		}
-		u.UnknownRaw = json.RawMessage(data)
-		u.Type = AgentConfigTypeUnknown
-		return nil
-	}
-
-	// Pick the best candidate using multi-stage filtering
-	best := utils.PickBestUnionCandidate(candidates, data)
-	if best == nil {
-		u.UnknownRaw = json.RawMessage(data)
-		u.Type = AgentConfigTypeUnknown
-		return nil
-	}
-
-	// Set the union type and value based on the best candidate
-	u.Type = best.Type.(AgentConfigType)
-	switch best.Type {
-	case AgentConfigTypeAntigravityAgentConfig:
-		u.AntigravityAgentConfig = best.Value.(*interactions.AntigravityAgentConfig)
-		return nil
-	}
-
-	if !json.Valid(data) {
-		return fmt.Errorf("could not unmarshal `%s` into any supported union types for AgentConfig", string(data))
-	}
-	u.UnknownRaw = json.RawMessage(data)
-	u.Type = AgentConfigTypeUnknown
-	return nil
-}
-
-func (u AgentConfig) MarshalJSON() ([]byte, error) {
-	if u.AntigravityAgentConfig != nil {
-		return utils.MarshalJSON(u.AntigravityAgentConfig, "", true)
-	}
-
-	if u.UnknownRaw != nil {
-		return json.RawMessage(u.UnknownRaw), nil
-	}
-	return nil, errors.New("could not marshal union type AgentConfig: all fields are null")
-}
-
-type BaseEnvironmentType string
-
-const (
-	BaseEnvironmentTypeEnvironment BaseEnvironmentType = "Environment"
-	BaseEnvironmentTypeStr         BaseEnvironmentType = "str"
-	BaseEnvironmentTypeUnknown     BaseEnvironmentType = "Unknown"
-)
-
-// BaseEnvironment - The environment configuration for the agent.
-type BaseEnvironment struct {
-	Environment *interactions.Environment `queryParam:"inline" union:"member"`
-	Str         *string                   `queryParam:"inline" union:"member"`
-	UnknownRaw  json.RawMessage           `json:"-" union:"unknown"`
-
-	Type BaseEnvironmentType
-}
-
-func CreateBaseEnvironmentEnvironment(environment interactions.Environment) BaseEnvironment {
-	typ := BaseEnvironmentTypeEnvironment
-
-	return BaseEnvironment{
-		Environment: &environment,
-		Type:        typ,
-	}
-}
-
-func CreateBaseEnvironmentStr(str string) BaseEnvironment {
-	typ := BaseEnvironmentTypeStr
-
-	return BaseEnvironment{
-		Str:  &str,
-		Type: typ,
-	}
-}
-
-func CreateBaseEnvironmentUnknown(raw json.RawMessage) BaseEnvironment {
-	return BaseEnvironment{
-		UnknownRaw: raw,
-		Type:       BaseEnvironmentTypeUnknown,
-	}
-}
-
-func (u BaseEnvironment) GetUnknownRaw() json.RawMessage {
-	return u.UnknownRaw
-}
-
-func (u BaseEnvironment) IsUnknown() bool {
-	return u.Type == BaseEnvironmentTypeUnknown
-}
-
-func (u *BaseEnvironment) UnmarshalJSON(data []byte) error {
-	*u = BaseEnvironment{}
-
-	var candidates []utils.UnionCandidate
-
-	// Collect all valid candidates
-	var environment interactions.Environment = interactions.Environment{}
-	if err := utils.UnmarshalJSON(data, &environment, "", true, nil); err == nil {
-		candidates = append(candidates, utils.UnionCandidate{
-			Type:  BaseEnvironmentTypeEnvironment,
-			Value: &environment,
-		})
-	}
-
-	var str string = ""
-	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
-		candidates = append(candidates, utils.UnionCandidate{
-			Type:  BaseEnvironmentTypeStr,
-			Value: &str,
-		})
-	}
-
-	if len(candidates) == 0 {
-		if !json.Valid(data) {
-			return fmt.Errorf("could not unmarshal `%s` into any supported union types for BaseEnvironment", string(data))
-		}
-		u.UnknownRaw = json.RawMessage(data)
-		u.Type = BaseEnvironmentTypeUnknown
-		return nil
-	}
-
-	// Pick the best candidate using multi-stage filtering
-	best := utils.PickBestUnionCandidate(candidates, data)
-	if best == nil {
-		u.UnknownRaw = json.RawMessage(data)
-		u.Type = BaseEnvironmentTypeUnknown
-		return nil
-	}
-
-	// Set the union type and value based on the best candidate
-	u.Type = best.Type.(BaseEnvironmentType)
-	switch best.Type {
-	case BaseEnvironmentTypeEnvironment:
-		u.Environment = best.Value.(*interactions.Environment)
-		return nil
-	case BaseEnvironmentTypeStr:
-		u.Str = best.Value.(*string)
-		return nil
-	}
-
-	if !json.Valid(data) {
-		return fmt.Errorf("could not unmarshal `%s` into any supported union types for BaseEnvironment", string(data))
-	}
-	u.UnknownRaw = json.RawMessage(data)
-	u.Type = BaseEnvironmentTypeUnknown
-	return nil
-}
-
-func (u BaseEnvironment) MarshalJSON() ([]byte, error) {
-	if u.Environment != nil {
-		return utils.MarshalJSON(u.Environment, "", true)
-	}
-
-	if u.Str != nil {
-		return utils.MarshalJSON(u.Str, "", true)
-	}
-
-	if u.UnknownRaw != nil {
-		return json.RawMessage(u.UnknownRaw), nil
-	}
-	return nil, errors.New("could not marshal union type BaseEnvironment: all fields are null")
-}
 
 // Agent - An agent definition, used when creating an agent.
 // This message is the target for annotation-parser-based JSON parsing.
@@ -260,7 +35,7 @@ type Agent struct {
 	// Configuration parameters for the agent.
 	AgentConfig *AgentConfig `json:"agent_config,omitzero"`
 	// The base agent to extend.
-	BaseAgent string `json:"base_agent"`
+	BaseAgent *string `json:"base_agent,omitzero"`
 	// The environment configuration for the agent.
 	BaseEnvironment *BaseEnvironment `json:"base_environment,omitzero"`
 	// Agent description for developers to quickly read and understand.
@@ -269,6 +44,9 @@ type Agent struct {
 	ID string `json:"id"`
 	// System instruction for the agent.
 	SystemInstruction *string `json:"system_instruction,omitzero"`
+	// Optional template version the agent is instantiated from
+	// (e.g. "video-agent@v1" or "video-agent@latest").
+	Template *string `json:"template,omitzero"`
 	// The tools available to the agent.
 	Tools []AgentTool `json:"tools,omitzero"`
 }
@@ -291,9 +69,9 @@ func (a *Agent) GetAgentConfig() *AgentConfig {
 	return a.AgentConfig
 }
 
-func (a *Agent) GetBaseAgent() string {
+func (a *Agent) GetBaseAgent() *string {
 	if a == nil {
-		return ""
+		return nil
 	}
 	return a.BaseAgent
 }
@@ -324,6 +102,13 @@ func (a *Agent) GetSystemInstruction() *string {
 		return nil
 	}
 	return a.SystemInstruction
+}
+
+func (a *Agent) GetTemplate() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Template
 }
 
 func (a *Agent) GetTools() []AgentTool {

@@ -254,6 +254,19 @@ func listCommandPaginationCases() []listCommandPaginationCase {
 			},
 		},
 		{
+			name:          "agent templates list",
+			commandPath:   "gemini-api agent templates list",
+			args:          []string{"agent", "templates", "list"},
+			wantPath:      "/v1beta/agents/templates",
+			pageSizeParam: "page_size",
+			tokenParam:    "page_token",
+			nextTokenKey:  "next_page_token",
+			itemsKey:      "agent_templates",
+			item: func(page int) map[string]any {
+				return map[string]any{"id": fmt.Sprintf("tmpl-%d@v1", page)}
+			},
+		},
+		{
 			name:          "credentials list",
 			commandPath:   "gemini-api credentials list",
 			args:          []string{"credentials", "list"},

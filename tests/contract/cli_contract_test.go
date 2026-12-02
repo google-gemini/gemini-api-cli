@@ -740,6 +740,7 @@ func TestCommandInventory(t *testing.T) {
 
 	expected := []string{
 		`cmd "agent"`, `cmd "create"`, `cmd "delete"`, `cmd "get"`, `cmd "list"`,
+		`cmd "templates"`,
 		`cmd "run"`, `cmd "status"`, `cmd "cancel"`, `cmd "delete-interaction"`,
 		`cmd "triggers"`, `cmd "list-executions"`, `cmd "update"`,
 		`cmd "webhooks"`, `cmd "ping"`, `cmd "rotate-signing-secret"`,
@@ -755,7 +756,9 @@ func TestCommandInventory(t *testing.T) {
 		"agent run", "agent status", "agent delete-interaction", "agent cancel",
 		"webhooks create", "webhooks list", "webhooks get", "webhooks update",
 		"webhooks delete", "webhooks rotate-signing-secret", "webhooks ping",
-		"agent create", "agent list", "agent get", "agent delete",
+		"agent create", "agent list", "agent get", "agent update", "agent delete",
+		"agent templates create", "agent templates list", "agent templates get",
+		"agent templates update", "agent templates delete",
 		// "triggers create" is descoped: default injection adds stream/store
 		// into the embedded interaction template and the service rejects them.
 		"triggers list", "triggers get", "triggers update",
@@ -791,7 +794,7 @@ func TestRequestConstruction(t *testing.T) {
 		"agent", "list",
 		"--page-size", "7",
 		"--page-token", "current-token",
-		"--parent", "projects/example",
+		"--template", "video-agent@v1",
 	)
 	result := runCLI(t, t.TempDir(), nil, args...)
 	if result.err != nil {
@@ -810,7 +813,7 @@ func TestRequestConstruction(t *testing.T) {
 	for key, want := range map[string]string{
 		"page_size":  "7",
 		"page_token": "current-token",
-		"parent":     "projects%2Fexample",
+		"template":   "video-agent%40v1",
 	} {
 		if got := strings.Join(values[key], ","); got != want {
 			t.Errorf("query %s = %q, want %q (raw query %q)", key, got, want, request.query)
@@ -828,6 +831,50 @@ func TestRequestConstruction(t *testing.T) {
 	// stderr silent on success: the --all hint is human-mode only.
 	if result.stderr != "" {
 		t.Errorf("stderr = %q, want empty for successful JSON output", result.stderr)
+	}
+}
+
+func TestCreateTemplatedAgentOmitsBaseAgent(t *testing.T) {
+	type capturedCreate struct {
+		method string
+		path   string
+		body   []byte
+	}
+	captured := make(chan capturedCreate, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		captured <- capturedCreate{method: r.Method, path: r.URL.Path, body: body}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"my-agent","template":"video-agent@v1"}`)
+	}))
+	defer server.Close()
+
+	args := append(baseArgs(server.URL),
+		"agent", "create",
+		"--id", "my-agent",
+		"--template", "video-agent@v1",
+	)
+	result := runCLI(t, t.TempDir(), nil, args...)
+	if result.err != nil {
+		t.Fatalf("agent create with --template failed: %v\nstderr: %s", result.err, result.stderr)
+	}
+
+	req := <-captured
+	if req.method != http.MethodPost || req.path != "/v1beta/agents" {
+		t.Errorf("request = %s %s, want POST /v1beta/agents", req.method, req.path)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(req.body, &payload); err != nil {
+		t.Fatalf("request body is not JSON: %v\n%s", err, req.body)
+	}
+	if _, hasBaseAgent := payload["base_agent"]; hasBaseAgent {
+		t.Errorf("templated agent create serialized base_agent in body: %s", req.body)
+	}
+	if got := payload["id"]; got != "my-agent" {
+		t.Errorf("payload id = %v, want my-agent", got)
+	}
+	if got := payload["template"]; got != "video-agent@v1" {
+		t.Errorf("payload template = %v, want video-agent@v1", got)
 	}
 }
 
