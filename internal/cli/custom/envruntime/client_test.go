@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1776,6 +1777,68 @@ func TestNewDefaultWSDialerAndHandshakeGuards(t *testing.T) {
 				t.Errorf("ConnectInteraction(%s) resp.BodyClosed = false, want true", tc.name)
 			}
 		})
+	}
+}
+
+func TestPullWorker_WebSocketReconnectsOnInteractionRequiresReconnection(t *testing.T) {
+	var attempts atomic.Int32
+	wsUpgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srvURL := startH2CServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1beta/interactions:streamForEnvironmentRuntime" {
+			http.NotFound(w, r)
+			return
+		}
+		wsConn, err := wsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer wsConn.Close()
+
+		_, frame, err := wsConn.ReadMessage()
+		if err != nil {
+			return
+		}
+		batch, err := UnmarshalClientEventBatchJSON(frame)
+		if err != nil || batch.ReconnectInteraction == nil || batch.ReconnectInteraction.InteractionID != "int_reconn" {
+			return
+		}
+
+		attempt := attempts.Add(1)
+		if attempt == 1 {
+			_ = wsConn.WriteMessage(websocket.TextMessage, []byte(`{"event_type":"interaction.requires_reconnection"}`))
+		} else {
+			_ = wsConn.WriteMessage(websocket.TextMessage, []byte(`{"event_type":"interaction.completed","status":{"code":0,"message":"ok"}}`))
+		}
+		// Keep the socket open until the client closes it so the frame is never truncated by a server-side close.
+		for {
+			if _, _, err := wsConn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+
+	client := NewHTTPClient(HTTPClientConfig{
+		BaseURL:        srvURL,
+		EnvironmentKey: "ek_reconn",
+	})
+	worker := NewPullWorker(PullWorkerConfig{
+		Client:               client,
+		MaxReconnectAttempts: 2,
+		Logger:               log.New(io.Discard, "", 0),
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	lease := &LeasedInteraction{
+		InteractionID:  "int_reconn",
+		EnvironmentKey: "ek_reconn",
+	}
+	if err := worker.ExecuteLease(ctx, lease); err != nil {
+		t.Fatalf("worker.ExecuteLease(%q) = %v, want nil", lease.InteractionID, err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("worker.ExecuteLease(%q) stream attempts = %d, want 2", lease.InteractionID, got)
 	}
 }
 

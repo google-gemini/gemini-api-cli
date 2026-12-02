@@ -457,7 +457,7 @@ func MarshalServerEventBatchJSON(b *ServerEventBatch) ([]byte, error) {
 	}
 	if b.ReconnectionRequired != nil {
 		events = append(events, map[string]any{
-			"event_type": "reconnection_required",
+			"event_type": "interaction.requires_reconnection",
 		})
 	}
 	if b.Yield != nil {
@@ -657,7 +657,7 @@ func UnmarshalServerEventBatchJSON(data []byte) (*ServerEventBatch, error) {
 					Status: &RPCStatus{Code: 1},
 				}
 			}
-		case "reconnection_required":
+		case "interaction.requires_reconnection":
 			out.ReconnectionRequired = &ReconnectionRequiredEvent{}
 		case "yield":
 			nextIn, err := ParseProtoInt64(ev.NextInputSeqNum)

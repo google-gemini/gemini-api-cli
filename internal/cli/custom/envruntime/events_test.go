@@ -593,8 +593,8 @@ func TestEventBatchJSONRoundTripAndWSCloseMapping(t *testing.T) {
 		AckInputSeqNum:       9,
 		ReconnectionRequired: &ReconnectionRequiredEvent{},
 	})
-	if err != nil || string(rawSrvSingleAck) != `{"ack_input_seq_num":"9","event_type":"reconnection_required"}` {
-		t.Errorf("MarshalServerEventBatchJSON(single+ack) = (%s, %v), want {\"ack_input_seq_num\":\"9\",\"event_type\":\"reconnection_required\"}", rawSrvSingleAck, err)
+	if err != nil || string(rawSrvSingleAck) != `{"ack_input_seq_num":"9","event_type":"interaction.requires_reconnection"}` {
+		t.Errorf("MarshalServerEventBatchJSON(single+ack) = (%s, %v), want {\"ack_input_seq_num\":\"9\",\"event_type\":\"interaction.requires_reconnection\"}", rawSrvSingleAck, err)
 	}
 	rawSrvDirectEvents, err := MarshalServerEventBatchJSON(&ServerEventBatch{
 		Events: []*ServerEvent{
@@ -670,10 +670,10 @@ func TestEventBatchJSONRoundTripAndWSCloseMapping(t *testing.T) {
 	if b, err := UnmarshalClientEventBatchJSON([]byte(`{"events":[{"event_type":"function_result","call_id":"c1","name":"fn"}],"event_type":"interaction.connect","id":"ignored"}`)); err != nil || len(b.Events) != 1 || b.ReconnectInteraction != nil {
 		t.Errorf("UnmarshalClientEventBatchJSON(events precedence) = (%+v, %v), want 1 event and nil ReconnectInteraction", b, err)
 	}
-	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"events":[{"event_type":"reconnection_required"}],"event_type":"yield"}`)); err != nil || b.ReconnectionRequired == nil || b.Yield != nil {
+	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"events":[{"event_type":"interaction.requires_reconnection"}],"event_type":"yield"}`)); err != nil || b.ReconnectionRequired == nil || b.Yield != nil {
 		t.Errorf("UnmarshalServerEventBatchJSON(events precedence) = (%+v, %v), want ReconnectionRequired and nil Yield", b, err)
 	}
-	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"event_type":"reconnection_required","error":{"code":500,"message":"ignored"}}`)); err != nil || b.ReconnectionRequired == nil {
+	if b, err := UnmarshalServerEventBatchJSON([]byte(`{"event_type":"interaction.requires_reconnection","error":{"code":500,"message":"ignored"}}`)); err != nil || b.ReconnectionRequired == nil {
 		t.Errorf("UnmarshalServerEventBatchJSON(explicit event_type with error field) = (%+v, %v), want ReconnectionRequired", b, err)
 	}
 	if b, err := UnmarshalServerEventBatchJSON([]byte("null")); err != nil || len(b.Events) != 0 {
@@ -780,5 +780,58 @@ func TestEventBatchJSONRoundTripAndWSCloseMapping(t *testing.T) {
 		if _, err := UnmarshalServerEventBatchJSON([]byte(badSrvJSON)); err == nil {
 			t.Errorf("UnmarshalServerEventBatchJSON(%s) = nil, want error", badSrvJSON)
 		}
+	}
+}
+
+func TestUnmarshalServerEventBatchJSON_ReconnectionRequired(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  *ServerEventBatch
+	}{
+		{
+			name:  "interaction_requires_reconnection",
+			input: `{"event_type":"interaction.requires_reconnection"}`,
+			want: &ServerEventBatch{
+				ReconnectionRequired: &ReconnectionRequiredEvent{},
+			},
+		},
+		{
+			name:  "interaction_requires_reconnection_with_ack",
+			input: `{"event_type":"interaction.requires_reconnection","ack_input_seq_num":"5"}`,
+			want: &ServerEventBatch{
+				AckInputSeqNum:       5,
+				ReconnectionRequired: &ReconnectionRequiredEvent{},
+			},
+		},
+		{
+			name:  "interaction_requires_reconnection_in_events_array",
+			input: `{"events":[{"event_type":"interaction.requires_reconnection"}],"event_type":"yield"}`,
+			want: &ServerEventBatch{
+				ReconnectionRequired: &ReconnectionRequiredEvent{},
+			},
+		},
+		{
+			name:  "legacy_reconnection_required_ignored",
+			input: `{"event_type":"reconnection_required"}`,
+			want:  &ServerEventBatch{},
+		},
+		{
+			name:  "legacy_interaction_reconnection_required_ignored",
+			input: `{"event_type":"interaction.reconnection_required"}`,
+			want:  &ServerEventBatch{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := UnmarshalServerEventBatchJSON([]byte(tc.input))
+			if err != nil {
+				t.Fatalf("UnmarshalServerEventBatchJSON(%s) unexpected error: %v", tc.input, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("UnmarshalServerEventBatchJSON(%s) = %+v, want %+v", tc.input, got, tc.want)
+			}
+		})
 	}
 }
