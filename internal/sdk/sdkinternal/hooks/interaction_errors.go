@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package hooks implements custom SDK request and response hooks for the Gemini API CLI.
 package hooks
 
 import (
@@ -58,7 +59,7 @@ func (h *interactionErrorHook) AfterError(hookCtx AfterErrorContext, res *http.R
 }
 
 func normalizeSingletonInteractionError(operationID string, res *http.Response, err error) (*http.Response, error) {
-	if !isInteractionOperation(operationID) || res == nil || res.StatusCode < http.StatusBadRequest || res.Body == nil || !isJSONContentType(res.Header.Get("Content-Type")) {
+	if !isInteractionOperation(operationID) || res == nil || res.StatusCode < http.StatusBadRequest || res.Body == nil || !isInteractionErrorContentType(res.Header.Get("Content-Type")) {
 		return res, err
 	}
 
@@ -82,9 +83,28 @@ func normalizeSingletonInteractionError(operationID string, res *http.Response, 
 		return res, closeErr
 	}
 
+	if unframed, ok := unframeEventStreamError(body); ok {
+		res.Body = io.NopCloser(bytes.NewReader(unframed))
+		res.ContentLength = int64(len(unframed))
+		res.Header.Set("Content-Type", "application/json")
+		res.Header.Del("Content-Length")
+		return hintedInteractionError(res, unframed, err)
+	}
+
 	var envelope []json.RawMessage
 	if json.Unmarshal(body, &envelope) != nil || len(envelope) != 1 {
-		return res, err
+		if isEventStreamContentType(res.Header.Get("Content-Type")) {
+			var payload struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal(body, &payload) == nil {
+				rawErr := bytes.TrimSpace(payload.Error)
+				if len(rawErr) > 0 && !bytes.Equal(rawErr, []byte("null")) {
+					res.Header.Set("Content-Type", "application/json")
+				}
+			}
+		}
+		return hintedInteractionError(res, body, err)
 	}
 
 	var payload struct {
@@ -98,7 +118,53 @@ func normalizeSingletonInteractionError(operationID string, res *http.Response, 
 		StatusCode:  res.StatusCode,
 		Body:        string(body),
 		RawResponse: res,
+		Hints:       interactionErrorHints(res.StatusCode, envelope[0]),
 	}
+}
+
+func hintedInteractionError(res *http.Response, body []byte, err error) (*http.Response, error) {
+	hints := interactionErrorHints(res.StatusCode, body)
+	if err != nil || len(hints) == 0 {
+		return res, err
+	}
+	return nil, &apiHTTPError{
+		StatusCode:  res.StatusCode,
+		Body:        string(body),
+		RawResponse: res,
+		Hints:       hints,
+	}
+}
+
+const (
+	agenticVideoDisabledPrefix = "agentic video processing is not enabled"
+	agenticVideoVersionHint    = "Agentic video processing is not available on this API version; retry with --api-version v1beta"
+	agenticVideoModelHint      = "Choose a model that supports agentic video processing; see https://aistudio.google.com/docs/video-understanding"
+)
+
+func interactionErrorHints(statusCode int, body []byte) []string {
+	if statusCode != http.StatusBadRequest {
+		return nil
+	}
+	var document struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &document) != nil {
+		return nil
+	}
+	message := strings.ToLower(strings.TrimSpace(document.Error.Message))
+	if !strings.HasPrefix(message, agenticVideoDisabledPrefix) {
+		return nil
+	}
+	var hints []string
+	if strings.Contains(message, "version") {
+		hints = append(hints, agenticVideoVersionHint)
+	}
+	if strings.Contains(message, "model") || hints == nil {
+		hints = append(hints, agenticVideoModelHint)
+	}
+	return hints
 }
 
 func isInteractionOperation(operationID string) bool {
@@ -110,7 +176,53 @@ func isInteractionOperation(operationID string) bool {
 	}
 }
 
-func isJSONContentType(contentType string) bool {
+func isInteractionErrorContentType(contentType string) bool {
 	mediaType, _, err := mime.ParseMediaType(contentType)
-	return err == nil && mediaType == "application/json"
+	return err == nil && (mediaType == "application/json" || mediaType == "text/event-stream")
+}
+
+func isEventStreamContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mediaType == "text/event-stream"
+}
+
+var eventStreamLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func unframeEventStreamError(body []byte) ([]byte, bool) {
+	stream := strings.TrimPrefix(string(body), "\uFEFF")
+	for _, event := range strings.Split(eventStreamLineEndings.Replace(stream), "\n\n") {
+		var data []string
+		for _, line := range strings.Split(event, "\n") {
+			if value, ok := strings.CutPrefix(line, "data:"); ok {
+				data = append(data, strings.TrimPrefix(value, " "))
+			}
+		}
+		if unframed, ok := extractErrorEnvelope([]byte(strings.Join(data, "\n"))); ok {
+			return unframed, true
+		}
+	}
+	return nil, false
+}
+
+func extractErrorEnvelope(payload []byte) ([]byte, bool) {
+	var document struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(payload, &document) != nil {
+		var envelope []json.RawMessage
+		if json.Unmarshal(payload, &envelope) != nil || len(envelope) != 1 || json.Unmarshal(envelope[0], &document) != nil {
+			return nil, false
+		}
+	}
+	rawErr := bytes.TrimSpace(document.Error)
+	if bytes.Equal(rawErr, []byte("null")) {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	buf.WriteString(`{"error":`)
+	if err := json.Compact(&buf, rawErr); err != nil {
+		return nil, false
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), true
 }

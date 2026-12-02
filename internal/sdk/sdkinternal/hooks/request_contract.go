@@ -58,10 +58,15 @@ type apiHTTPError struct {
 	StatusCode  int
 	Body        string
 	RawResponse *http.Response
+	Hints       []string
 }
 
 func (e *apiHTTPError) Error() string {
 	return fmt.Sprintf("API error: Status %d\n%s", e.StatusCode, e.Body)
+}
+
+func (e *apiHTTPError) CLIHints() []string {
+	return e.Hints
 }
 
 type requestValidationError struct {

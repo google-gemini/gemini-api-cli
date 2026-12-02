@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1782,6 +1783,295 @@ func TestSingletonArrayInteractionError(t *testing.T) {
 				t.Errorf("error = %s, want the unwrapped inner error object", envelope.Error)
 			}
 		})
+	}
+}
+
+func TestEventStreamFramedInteractionError(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+		statusCode  int
+		stream      bool
+		frame       string
+		errorObject string
+		wantType    string
+		wantReason  string
+		wantMessage string
+		wantHint    string
+		command     []string
+	}{
+		{
+			name:        "labelled JSON on a streamed request",
+			contentType: "application/json",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			errorObject: `{"code":400,"message":"Processing mode is not supported for this model.","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Processing mode is not supported for this model.",
+		},
+		{
+			name:        "labelled JSON on a unary request",
+			contentType: "application/json; charset=utf-8",
+			statusCode:  http.StatusBadRequest,
+			errorObject: `{"code":400,"message":"Processing mode is not supported for this model.","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Processing mode is not supported for this model.",
+		},
+		{
+			name:        "labelled event stream on a streamed request",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			errorObject: `{"code":400,"message":"Processing mode is not supported for this model.","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Processing mode is not supported for this model.",
+		},
+		{
+			name:        "labelled event stream on a unary request",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusBadRequest,
+			errorObject: `{"code":400,"message":"Processing mode is not supported for this model.","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Processing mode is not supported for this model.",
+		},
+		{
+			name:        "server error",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusServiceUnavailable,
+			stream:      true,
+			errorObject: `{"code":503,"message":"temporary interaction failure","status":"UNAVAILABLE"}`,
+			wantType:    "server_error",
+			wantReason:  "UNAVAILABLE",
+			wantMessage: "temporary interaction failure",
+		},
+		{
+			name:        "ErrorEvent labelled JSON on a streamed request",
+			contentType: "application/json",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			frame:       "event: error\ndata: {\"event_type\":\"error\",\"error\":{\"code\":\"bad_request\",\"message\":\"Processing mode is not supported for this model.\"}}\n\n",
+			errorObject: `{"code":"bad_request","message":"Processing mode is not supported for this model."}`,
+			wantType:    "validation_error",
+			wantMessage: "Processing mode is not supported for this model.",
+		},
+		{
+			name:        "rate_limited ErrorEvent labelled JSON",
+			contentType: "application/json",
+			statusCode:  http.StatusTooManyRequests,
+			stream:      true,
+			frame:       "event: error\ndata: {\"event_type\":\"error\",\"error\":{\"code\":\"rate_limited\",\"message\":\"Too many requests.\"}}\n\n",
+			errorObject: `{"code":"rate_limited","message":"Too many requests."}`,
+			wantType:    "rate_limit_error",
+			wantMessage: "Too many requests.",
+		},
+		{
+			name:        "ErrorEvent with event_id and done sentinel",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusServiceUnavailable,
+			stream:      true,
+			frame:       "event: error\ndata: {\"event_type\":\"error\",\"event_id\":\"evt_1\",\"error\":{\"code\":\"overloaded\",\"message\":\"Model overloaded.\"}}\n\ndata: [DONE]\n\n",
+			errorObject: `{"code":"overloaded","message":"Model overloaded."}`,
+			wantType:    "server_error",
+			wantMessage: "Model overloaded.",
+		},
+		{
+			name:        "singleton array inside a frame",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusForbidden,
+			stream:      true,
+			frame:       "data: [{\"error\":{\"code\":403,\"message\":\"denied\",\"status\":\"PERMISSION_DENIED\"}}]\n\n",
+			errorObject: `{"code":403,"message":"denied","status":"PERMISSION_DENIED"}`,
+			wantType:    "authorization_error",
+			wantReason:  "PERMISSION_DENIED",
+			wantMessage: "denied",
+		},
+		{
+			name:        "unframed JSON labelled event stream",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			frame:       `{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}`,
+			errorObject: `{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Request contains an invalid argument.",
+		},
+		{
+			name:        "streamed status of an existing interaction",
+			contentType: "application/json; charset=UTF-8",
+			statusCode:  http.StatusBadRequest,
+			frame:       "event: error\ndata: {\"error\":{\"message\":\"Interaction is not streamable.\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n",
+			errorObject: `{"code":"invalid_request","message":"Interaction is not streamable."}`,
+			wantType:    "validation_error",
+			wantMessage: "Interaction is not streamable.",
+			command:     []string{"agent", "status", "interaction-1", "--stream"},
+		},
+		{
+			name:        "agentic video rejected for the model",
+			contentType: "application/json; charset=UTF-8",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			frame:       "event: error\ndata: {\"error\":{\"message\":\"Agentic video processing is not enabled for this model\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n",
+			errorObject: `{"code":"invalid_request","message":"Agentic video processing is not enabled for this model"}`,
+			wantType:    "validation_error",
+			wantMessage: "Agentic video processing is not enabled for this model",
+			wantHint:    "Choose a model that supports agentic video processing; see https://aistudio.google.com/docs/video-understanding",
+		},
+		{
+			name:        "agentic video rejected for the API version",
+			contentType: "text/event-stream",
+			statusCode:  http.StatusBadRequest,
+			stream:      true,
+			frame:       "event: error\ndata: {\"error\":{\"message\":\"AGENTIC video processing is not enabled for API version v1\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n",
+			errorObject: `{"code":"invalid_request","message":"AGENTIC video processing is not enabled for API version v1"}`,
+			wantType:    "validation_error",
+			wantMessage: "AGENTIC video processing is not enabled for API version v1",
+			wantHint:    "Agentic video processing is not available on this API version; retry with --api-version v1beta",
+		},
+		{
+			name:        "agentic video rejected in an unframed JSON body",
+			contentType: "application/json",
+			statusCode:  http.StatusBadRequest,
+			frame:       `{"error":{"code":400,"message":"Agentic video processing is not enabled for this model","status":"INVALID_ARGUMENT"}}`,
+			errorObject: `{"code":400,"message":"Agentic video processing is not enabled for this model","status":"INVALID_ARGUMENT"}`,
+			wantType:    "validation_error",
+			wantReason:  "INVALID_ARGUMENT",
+			wantMessage: "Agentic video processing is not enabled for this model",
+			wantHint:    "Choose a model that supports agentic video processing; see https://aistudio.google.com/docs/video-understanding",
+		},
+		{
+			name:        "agentic video message on a server error",
+			contentType: "application/json",
+			statusCode:  http.StatusInternalServerError,
+			stream:      true,
+			frame:       "event: error\ndata: {\"error\":{\"message\":\"Agentic video processing is not enabled for this model\",\"code\":\"internal\"},\"event_type\":\"error\"}\n\n",
+			errorObject: `{"code":"internal","message":"Agentic video processing is not enabled for this model"}`,
+			wantType:    "server_error",
+			wantMessage: "Agentic video processing is not enabled for this model",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", tt.contentType)
+				w.WriteHeader(tt.statusCode)
+				if tt.frame != "" {
+					fmt.Fprint(w, tt.frame)
+					return
+				}
+				fmt.Fprintf(w, "event: error\ndata: {\"error\":%s}\n\n", tt.errorObject)
+			}))
+			defer server.Close()
+
+			command := tt.command
+			if command == nil {
+				command = []string{"agent", "run", "--body", fmt.Sprintf(`{"model":"gemini-test","input":"hello","stream":%t}`, tt.stream)}
+			}
+			result := runCLI(t, t.TempDir(), nil, append([]string{
+				"--server-url", server.URL,
+				"--api-version", "v1beta",
+				"--access-token", "test",
+				"--no-interactive",
+				"--output-format", "json",
+				"--color", "never",
+				"--agent-mode",
+			}, command...)...)
+			if result.err == nil {
+				t.Fatalf("interaction create succeeded for HTTP %d\nstdout: %s", tt.statusCode, result.stdout)
+			}
+			if got := requests.Load(); got != 1 {
+				t.Errorf("request count = %d, want 1", got)
+			}
+			if result.stdout != "" {
+				t.Errorf("failure wrote stdout: %s", result.stdout)
+			}
+
+			var envelope struct {
+				ErrorType   string          `json:"error_type"`
+				ErrorReason string          `json:"error_reason"`
+				Message     string          `json:"message"`
+				StatusCode  int             `json:"status_code"`
+				Error       json.RawMessage `json:"error"`
+				Hints       []string        `json:"hints"`
+			}
+			if err := json.Unmarshal([]byte(result.stderr), &envelope); err != nil {
+				t.Fatalf("stderr is not one JSON document: %v\n%s", err, result.stderr)
+			}
+			if envelope.ErrorType != tt.wantType {
+				t.Errorf("error_type = %q, want %q", envelope.ErrorType, tt.wantType)
+			}
+			if envelope.ErrorReason != tt.wantReason {
+				t.Errorf("error_reason = %q, want %q", envelope.ErrorReason, tt.wantReason)
+			}
+			if envelope.Message != tt.wantMessage {
+				t.Errorf("message = %q, want %q", envelope.Message, tt.wantMessage)
+			}
+			if envelope.StatusCode != tt.statusCode {
+				t.Errorf("status_code = %d, want %d", envelope.StatusCode, tt.statusCode)
+			}
+			var compactError bytes.Buffer
+			if len(envelope.Error) == 0 || json.Compact(&compactError, envelope.Error) != nil || compactError.String() != tt.errorObject {
+				t.Errorf("error = %s, want the unframed error object %s", envelope.Error, tt.errorObject)
+			}
+			var agenticVideoHints []string
+			for _, hint := range envelope.Hints {
+				if strings.Contains(strings.ToLower(hint), "agentic video") {
+					agenticVideoHints = append(agenticVideoHints, hint)
+				}
+			}
+			if tt.wantHint == "" && len(agenticVideoHints) != 0 {
+				t.Errorf("hints = %q, want no agentic video hint", envelope.Hints)
+			}
+			if tt.wantHint != "" && !slices.Equal(agenticVideoHints, []string{tt.wantHint}) {
+				t.Errorf("agentic video hints = %q, want only %q", agenticVideoHints, tt.wantHint)
+			}
+		})
+	}
+}
+
+func TestEventStreamFramedInteractionErrorPrettyOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, "event: error\ndata: {\"error\":{\"message\":\"Agentic video processing is not enabled for this model\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n")
+	}))
+	defer server.Close()
+
+	result := runCLI(t, t.TempDir(), nil,
+		"--server-url", server.URL,
+		"--api-version", "v1beta",
+		"--access-token", "test",
+		"--no-interactive",
+		"--color", "never",
+		"generate", "hello", "--stream",
+	)
+	if result.err == nil {
+		t.Fatalf("generate succeeded for HTTP 400\nstdout: %s", result.stdout)
+	}
+	if result.stdout != "" {
+		t.Errorf("failure wrote stdout: %s", result.stdout)
+	}
+
+	const want = `Error (validation_error): Agentic video processing is not enabled for this model
+HTTP status: 400
+Fix:
+  - Use --dry-run to preview the request and check parameters
+  - Run the command with --help for runnable examples, or --usage for the machine-readable surface
+  - Choose a model that supports agentic video processing; see https://aistudio.google.com/docs/video-understanding
+Details:
+  {
+    "code": "invalid_request"
+  }
+`
+	if result.stderr != want {
+		t.Errorf("stderr = %q, want %q", result.stderr, want)
 	}
 }
 

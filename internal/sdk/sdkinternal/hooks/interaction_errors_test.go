@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -203,7 +204,7 @@ func TestNormalizeSingletonInteractionError(t *testing.T) {
 				}
 			}
 
-			wantClosed := isInteractionOperation(tt.operationID) && tt.statusCode >= http.StatusBadRequest && isJSONContentType(tt.contentType)
+			wantClosed := isInteractionOperation(tt.operationID) && tt.statusCode >= http.StatusBadRequest && isInteractionErrorContentType(tt.contentType)
 			if originalBody.closed != wantClosed {
 				t.Errorf("original body closed = %t, want %t", originalBody.closed, wantClosed)
 			}
@@ -217,6 +218,341 @@ func TestNormalizeSingletonInteractionError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNormalizeInteractionErrorUnframesEventStream(t *testing.T) {
+	const errorDocument = `{"error":{"code":400,"message":"unsupported processing mode","status":"INVALID_ARGUMENT"}}`
+	sentinel := errors.New("original error")
+
+	tests := []struct {
+		name            string
+		operationID     string
+		statusCode      int
+		contentType     string
+		body            string
+		wantBody        string
+		wantContentType string
+	}{
+		{
+			name:        "framed error labelled as JSON",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        "event: error\ndata: " + errorDocument + "\n\n",
+			wantBody:    errorDocument,
+		},
+		{
+			name:        "framed error labelled as event stream",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream; charset=utf-8",
+			body:        "event: error\ndata: " + errorDocument + "\n\n",
+			wantBody:    errorDocument,
+		},
+		{
+			name:        "ErrorEvent with string code and event_id",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        "event: error\ndata: {\"event_type\":\"error\",\"event_id\":\"evt_1\",\"error\":{\"code\":\"rate_limited\",\"message\":\"Too many requests\"}}\n\n",
+			wantBody:    `{"error":{"code":"rate_limited","message":"Too many requests"}}`,
+		},
+		{
+			name:        "CRLF framing followed by done sentinel",
+			operationID: "getInteractionById",
+			statusCode:  http.StatusInternalServerError,
+			contentType: "text/event-stream",
+			body:        "event: error\r\ndata: " + errorDocument + "\r\n\r\ndata: [DONE]\r\n\r\n",
+			wantBody:    errorDocument,
+		},
+		{
+			name:        "data split across lines without trailing blank line",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        "data: {\"error\":\ndata: {\"message\":\"split\"}}",
+			wantBody:    `{"error":{"message":"split"}}`,
+		},
+		{
+			name:        "event fields beside the error are dropped",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        ": keep-alive\n\ndata: {\"event_type\":\"error\",\"error\":{\"message\":\"typed event\"}}\n\n",
+			wantBody:    `{"error":{"message":"typed event"}}`,
+		},
+		{
+			name:        "bare carriage return line endings",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "event: error\rdata: " + errorDocument + "\r\r",
+			wantBody:    errorDocument,
+		},
+		{
+			name:        "leading UTF-8 BOM before data line",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "\uFEFFdata: {\"event_type\":\"error\",\"error\":{\"code\":\"bad_request\",\"message\":\"with bom\"}}\n\n",
+			wantBody:    `{"error":{"code":"bad_request","message":"with bom"}}`,
+		},
+		{
+			name:        "angle brackets and ampersands are not HTML-escaped",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "event: error\ndata: {\"event_type\":\"error\",\"error\":{\"code\":\"bad_request\",\"message\":\"Use files/<id>?a=1&b=2\"}}\n\n",
+			wantBody:    `{"error":{"code":"bad_request","message":"Use files/<id>?a=1&b=2"}}`,
+		},
+		{
+			name:        "singleton array inside SSE data frame",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusForbidden,
+			contentType: "text/event-stream",
+			body:        "data: [{\"error\":{\"code\":403,\"message\":\"denied\",\"status\":\"PERMISSION_DENIED\"}}]\n\n",
+			wantBody:    `{"error":{"code":403,"message":"denied","status":"PERMISSION_DENIED"}}`,
+		},
+		{
+			name:        "error follows an event without one",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "data: {\"event_type\":\"interaction.created\"}\n\ndata: not json\n\nevent: error\ndata: " + errorDocument + "\n\n",
+			wantBody:    errorDocument,
+		},
+		{
+			name:        "blobstore URI is redacted before unframing",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        "data: {\"error\":{\"message\":\"cannot read blobstore:///bucket/object\"}}\n\n",
+			wantBody:    `{"error":{"message":"cannot read [internal-file-uri]"}}`,
+		},
+		{
+			name:            "raw JSON error labelled as event stream",
+			operationID:     "CreateInteraction",
+			statusCode:      http.StatusBadRequest,
+			contentType:     "text/event-stream",
+			body:            `{"error":{"code":"bad_request","message":"unframed json"}}`,
+			wantContentType: "application/json",
+		},
+		{
+			name:        "framed event without an error",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "data: {\"event_type\":\"interaction.completed\"}\n\n",
+		},
+		{
+			name:        "framed null error",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "data: {\"error\":null}\n\n",
+		},
+		{
+			name:        "unframed text",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadGateway,
+			contentType: "application/json",
+			body:        "upstream connect error",
+		},
+		{
+			name:        "successful event stream",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusOK,
+			contentType: "text/event-stream",
+			body:        "event: error\ndata: " + errorDocument + "\n\n",
+		},
+		{
+			name:        "non-interaction operation",
+			operationID: "listAgents",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "event: error\ndata: " + errorDocument + "\n\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := &http.Response{
+				StatusCode: tt.statusCode,
+				Header:     http.Header{"Content-Type": []string{tt.contentType}, "Content-Length": []string{fmt.Sprint(len(tt.body))}},
+				Body:       io.NopCloser(strings.NewReader(tt.body)),
+			}
+
+			gotRes, gotErr := normalizeSingletonInteractionError(tt.operationID, res, sentinel)
+			if gotRes != res {
+				t.Fatal("response identity changed")
+			}
+			if !errors.Is(gotErr, sentinel) {
+				t.Errorf("error = %v, want original error", gotErr)
+			}
+
+			wantBody, wantContentType := tt.body, tt.contentType
+			if tt.wantContentType != "" {
+				wantContentType = tt.wantContentType
+			}
+			if tt.wantBody != "" {
+				wantBody, wantContentType = tt.wantBody, "application/json"
+				if res.ContentLength != int64(len(wantBody)) {
+					t.Errorf("content length = %d, want %d", res.ContentLength, len(wantBody))
+				}
+				if got := res.Header.Get("Content-Length"); got != "" {
+					t.Errorf("Content-Length header = %q, want it removed", got)
+				}
+			}
+			if got := res.Header.Get("Content-Type"); got != wantContentType {
+				t.Errorf("content type = %q, want %q", got, wantContentType)
+			}
+			body, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(body) != wantBody {
+				t.Errorf("response body = %q, want %q", body, wantBody)
+			}
+		})
+	}
+}
+
+func TestNormalizeInteractionErrorAgenticVideoHints(t *testing.T) {
+	const (
+		modelMessage   = "Agentic video processing is not enabled for this model"
+		versionMessage = "AGENTIC VIDEO PROCESSING IS NOT ENABLED for API version v1"
+	)
+
+	tests := []struct {
+		name        string
+		statusCode  int
+		contentType string
+		body        string
+		wantBody    string
+		wantHints   []string
+	}{
+		{
+			name:        "framed model rejection",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        "event: error\ndata: {\"error\":{\"message\":\"" + modelMessage + "\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n",
+			wantBody:    `{"error":{"message":"` + modelMessage + `","code":"invalid_request"}}`,
+			wantHints:   []string{agenticVideoModelHint},
+		},
+		{
+			name:        "framed API version rejection",
+			statusCode:  http.StatusBadRequest,
+			contentType: "text/event-stream",
+			body:        "data: {\"error\":{\"message\":\"" + versionMessage + "\"}}\n\n",
+			wantBody:    `{"error":{"message":"` + versionMessage + `"}}`,
+			wantHints:   []string{agenticVideoVersionHint},
+		},
+		{
+			name:        "rejection naming both the model and the API version",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"message":"` + modelMessage + ` on API version v1"}}`,
+			wantBody:    `{"error":{"message":"` + modelMessage + ` on API version v1"}}`,
+			wantHints:   []string{agenticVideoVersionHint, agenticVideoModelHint},
+		},
+		{
+			name:        "rejection naming neither",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"message":"Agentic video processing is not enabled"}}`,
+			wantBody:    `{"error":{"message":"Agentic video processing is not enabled"}}`,
+			wantHints:   []string{agenticVideoModelHint},
+		},
+		{
+			name:        "unframed JSON rejection",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"code":400,"message":"` + modelMessage + `","status":"INVALID_ARGUMENT"}}`,
+			wantBody:    `{"error":{"code":400,"message":"` + modelMessage + `","status":"INVALID_ARGUMENT"}}`,
+			wantHints:   []string{agenticVideoModelHint},
+		},
+		{
+			name:        "singleton array rejection",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `[{"error":{"message":"` + modelMessage + `"}}]`,
+			wantBody:    `[{"error":{"message":"` + modelMessage + `"}}]`,
+			wantHints:   []string{agenticVideoModelHint},
+		},
+		{
+			name:        "unrelated bad request",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        "data: {\"error\":{\"message\":\"Media resolution ultra_high is not supported for video\"}}\n\n",
+		},
+		{
+			name:        "message that only mentions the rejection",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"message":"Tool failed: ` + modelMessage + `"}}`,
+		},
+		{
+			name:        "same message on a server error",
+			statusCode:  http.StatusInternalServerError,
+			contentType: "application/json",
+			body:        `{"error":{"message":"` + modelMessage + `"}}`,
+		},
+		{
+			name:        "string error",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":"` + modelMessage + `"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := &http.Response{
+				StatusCode: tt.statusCode,
+				Header:     http.Header{"Content-Type": []string{tt.contentType}},
+				Body:       io.NopCloser(strings.NewReader(tt.body)),
+			}
+
+			gotRes, gotErr := normalizeSingletonInteractionError("CreateInteraction", res, nil)
+			if tt.wantHints == nil {
+				if gotRes != res || gotErr != nil {
+					t.Fatalf("got response %v and error %v, want the original response and no error", gotRes, gotErr)
+				}
+				return
+			}
+			if gotRes != nil {
+				t.Fatal("response was returned alongside a hinted error")
+			}
+			var apiErr *apiHTTPError
+			if !errors.As(gotErr, &apiErr) {
+				t.Fatalf("error = %T %v, want *apiHTTPError", gotErr, gotErr)
+			}
+			if apiErr.StatusCode != tt.statusCode || apiErr.RawResponse != res || apiErr.Body != tt.wantBody {
+				t.Errorf("error = %+v, want status %d and body %s for the original response", apiErr, tt.statusCode, tt.wantBody)
+			}
+			if !slices.Equal(apiErr.CLIHints(), tt.wantHints) {
+				t.Errorf("hints = %q, want %q", apiErr.CLIHints(), tt.wantHints)
+			}
+		})
+	}
+
+	t.Run("preserves existing error", func(t *testing.T) {
+		sentinel := errors.New("original error")
+		body := "event: error\ndata: {\"error\":{\"message\":\"" + modelMessage + "\",\"code\":\"invalid_request\"},\"event_type\":\"error\"}\n\n"
+		res := &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}
+
+		gotRes, gotErr := normalizeSingletonInteractionError("CreateInteraction", res, sentinel)
+		if gotRes != res {
+			t.Fatal("response identity changed")
+		}
+		if !errors.Is(gotErr, sentinel) {
+			t.Errorf("error = %v, want original error", gotErr)
+		}
+	})
 }
 
 func TestNormalizeSingletonInteractionErrorMissingResponseBody(t *testing.T) {
