@@ -924,11 +924,18 @@ func TestUserAgentBuilderAndHook(t *testing.T) {
 	if got := UserAgent(ver); got != want {
 		t.Errorf("UserAgent(%q) = %q, want %q", ver, got, want)
 	}
+	wantDefault := fmt.Sprintf("google-genai-cli/%s gl-go/%s", Version, runtime.Version())
+	if got := UserAgent(""); got != wantDefault {
+		t.Errorf("UserAgent(\"\") = %q, want %q", got, wantDefault)
+	}
 	cfg := New().SDKInit(config.SDKConfiguration{
 		UserAgent:  "speakeasy-sdk/go 0.4.5 internal v1beta",
 		SDKVersion: ver,
 	})
-	if cfg.UserAgent != want {
-		t.Errorf("SDKInit UserAgent = %q, want %q", cfg.UserAgent, want)
+	if cfg.SDKVersion != Version {
+		t.Errorf("SDKInit SDKVersion = %q, want %q", cfg.SDKVersion, Version)
+	}
+	if cfg.UserAgent != wantDefault {
+		t.Errorf("SDKInit UserAgent = %q, want %q", cfg.UserAgent, wantDefault)
 	}
 }

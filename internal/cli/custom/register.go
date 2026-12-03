@@ -169,6 +169,7 @@ func register(root *cobra.Command) error {
 
 	boundStdinReads(root)
 	attachMissingCredentialHelp(root)
+	attachReleaseVersion(root)
 	return nil
 }
 

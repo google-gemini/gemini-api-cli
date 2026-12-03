@@ -68,7 +68,72 @@ func validAPIVersion(v string) bool {
 }
 
 func defaultUserAgent() string {
-	return hooks.UserAgent(sdk.New().SDKVersion)
+	return hooks.UserAgent(hooks.Version)
+}
+
+// attachReleaseVersion ensures `gemini-api version` and `gemini-api --version`
+// report hooks.Version (updated by release-please) whenever the binary was not
+// built with an explicit -X main.version override (e.g. go install ...@vX.Y.Z
+// or google3 builds), without modifying generated CLI files.
+func attachReleaseVersion(root *cobra.Command) {
+	wrapVersionOutput(findChild(root, "version"), nil, hooks.Version)
+	wrapVersionOutput(root, func(c *cobra.Command) bool {
+		v, err := c.Flags().GetBool("version")
+		return err == nil && v
+	}, hooks.Version)
+}
+
+func wrapVersionOutput(cmd *cobra.Command, shouldWrap func(*cobra.Command) bool, releaseVersion string) {
+	if cmd == nil || cmd.RunE == nil {
+		return
+	}
+	original := cmd.RunE
+	cmd.RunE = func(c *cobra.Command, args []string) error {
+		if usageRequested(c) || (shouldWrap != nil && !shouldWrap(c)) {
+			return original(c, args)
+		}
+		generatedVersion := sdk.New().SDKVersion
+		if generatedVersion == "" || releaseVersion == "" {
+			return original(c, args)
+		}
+		out := c.OutOrStdout()
+		var buf strings.Builder
+		c.SetOut(&buf)
+		defer c.SetOut(out)
+		err := original(c, args)
+		if buf.Len() > 0 {
+			_, writeErr := io.WriteString(out, replaceExactVersion(buf.String(), generatedVersion, releaseVersion))
+			if err == nil {
+				err = writeErr
+			}
+		}
+		return err
+	}
+}
+
+// replaceExactVersion replaces generatedVersion with releaseVersion only when
+// it appears as the exact standalone version token emitted by `gemini-api
+// version` / `--version` (human text, JSON, YAML, TOON, or bare `--jq .version`
+// output), leaving explicit -X main.version overrides (e.g. "0.5.0-rc1",
+// "10.5.0") and BuildTime values untouched.
+func replaceExactVersion(rendered, generatedVersion, releaseVersion string) string {
+	if generatedVersion == "" || releaseVersion == "" || generatedVersion == releaseVersion {
+		return rendered
+	}
+	quoted := regexp.QuoteMeta(generatedVersion)
+	trimmed := strings.TrimSpace(rendered)
+	standaloneRe := regexp.MustCompile(`^(?:\x1b\[[0-9;]*m)*(?:` + quoted + `|"` + quoted + `")(?:\x1b\[[0-9;]*m)*$`)
+	if standaloneRe.MatchString(trimmed) {
+		return strings.Replace(rendered, generatedVersion, releaseVersion, 1)
+	}
+	re := regexp.MustCompile(
+		`(?m)(^gemini-api ` + quoted + `$)` +
+			`|("version"(?:\x1b\[[0-9;]*m)*\s*:\s*(?:\x1b\[[0-9;]*m)*"` + quoted + `")` +
+			`|(^\s*version:\s*['"]?` + quoted + `['"]?$)`,
+	)
+	return re.ReplaceAllStringFunc(rendered, func(match string) string {
+		return strings.Replace(match, generatedVersion, releaseVersion, 1)
+	})
 }
 
 func newRawTransport(cmd *cobra.Command) (*rawTransport, error) {

@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google-gemini/gemini-api-cli/internal/cli"
+	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/hooks"
 )
 
 const uploadChunk = 8 << 20
@@ -997,7 +997,7 @@ func TestFilesUploadWaitEdges(t *testing.T) {
 }
 
 func TestRawHTTPAndSDKUserAgentIdentityAndOverrides(t *testing.T) {
-	wantUA := fmt.Sprintf("google-genai-cli/%s gl-go/%s", cli.Version, runtime.Version())
+	wantUA := fmt.Sprintf("google-genai-cli/%s gl-go/%s", hooks.Version, runtime.Version())
 	workDir := t.TempDir()
 	samplePath := writeTempFile(t, "sample.txt", "hello world\n")
 

@@ -37,6 +37,7 @@ import (
 	"github.com/google-gemini/gemini-api-cli/internal/output"
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/models/environments"
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/models/interactions"
+	"github.com/google-gemini/gemini-api-cli/internal/sdk"
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/config"
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/hooks"
 	"github.com/spf13/cobra"
@@ -3116,5 +3117,124 @@ func TestCreateEnvironmentRequestEnv(t *testing.T) {
 	var invalid environments.Env
 	if err := json.Unmarshal([]byte(`123`), &invalid); err == nil {
 		t.Error("json.Unmarshal(123 into Env) succeeded, want error")
+	}
+}
+
+func TestWrapVersionOutputSubstitutesReleaseVersion(t *testing.T) {
+	if got := defaultUserAgent(); !strings.Contains(got, hooks.Version) {
+		t.Fatalf("defaultUserAgent() = %q, want to contain hooks.Version %q", got, hooks.Version)
+	}
+
+	genVer := sdk.New().SDKVersion
+	const bumpedVersion = "0.99.0"
+	root := &cobra.Command{
+		Use: "gemini-api",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "gemini-api %s\n", genVer)
+			return err
+		},
+	}
+	root.Flags().BoolP("version", "v", false, "Print version information and exit")
+	versionCmd := &cobra.Command{
+		Use: "version",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "gemini-api %s\n", genVer)
+			return err
+		},
+	}
+	root.AddCommand(versionCmd)
+
+	wrapVersionOutput(versionCmd, nil, bumpedVersion)
+	wrapVersionOutput(root, func(c *cobra.Command) bool {
+		v, err := c.Flags().GetBool("version")
+		return err == nil && v
+	}, bumpedVersion)
+
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"version"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("gemini-api version failed: %v", err)
+	}
+	if got, want := buf.String(), fmt.Sprintf("gemini-api %s\n", bumpedVersion); got != want {
+		t.Errorf("gemini-api version output = %q, want %q", got, want)
+	}
+
+	buf.Reset()
+	root.SetArgs([]string{"--version"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("gemini-api --version failed: %v", err)
+	}
+	if got, want := buf.String(), fmt.Sprintf("gemini-api %s\n", bumpedVersion); got != want {
+		t.Errorf("gemini-api --version output = %q, want %q", got, want)
+	}
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "human default with build time containing version",
+			in:   fmt.Sprintf("gemini-api %s\nBuilt: build-%s\n", genVer, genVer),
+			want: fmt.Sprintf("gemini-api %s\nBuilt: build-%s\n", bumpedVersion, genVer),
+		},
+		{
+			name: "human explicit prerelease override untouched",
+			in:   fmt.Sprintf("gemini-api %s-rc1\n", genVer),
+			want: fmt.Sprintf("gemini-api %s-rc1\n", genVer),
+		},
+		{
+			name: "human explicit prefixed version override untouched",
+			in:   fmt.Sprintf("gemini-api 1%s\n", genVer),
+			want: fmt.Sprintf("gemini-api 1%s\n", genVer),
+		},
+		{
+			name: "json default replaced",
+			in:   fmt.Sprintf("{\n  \"name\": \"gemini-api\",\n  \"version\": \"%s\"\n}\n", genVer),
+			want: fmt.Sprintf("{\n  \"name\": \"gemini-api\",\n  \"version\": \"%s\"\n}\n", bumpedVersion),
+		},
+		{
+			name: "json explicit override untouched",
+			in:   fmt.Sprintf("{\n  \"name\": \"gemini-api\",\n  \"version\": \"%s-rc1\"\n}\n", genVer),
+			want: fmt.Sprintf("{\n  \"name\": \"gemini-api\",\n  \"version\": \"%s-rc1\"\n}\n", genVer),
+		},
+		{
+			name: "yaml default replaced",
+			in:   fmt.Sprintf("name: gemini-api\nversion: %s\n", genVer),
+			want: fmt.Sprintf("name: gemini-api\nversion: %s\n", bumpedVersion),
+		},
+		{
+			name: "yaml explicit override untouched",
+			in:   fmt.Sprintf("name: gemini-api\nversion: 1%s\n", genVer),
+			want: fmt.Sprintf("name: gemini-api\nversion: 1%s\n", genVer),
+		},
+		{
+			name: "jq raw version replaced",
+			in:   genVer + "\n",
+			want: bumpedVersion + "\n",
+		},
+		{
+			name: "jq raw override untouched",
+			in:   genVer + "-rc1\n",
+			want: genVer + "-rc1\n",
+		},
+		{
+			name: "jq colorized quoted version replaced",
+			in:   fmt.Sprintf("\x1b[32m\"%s\"\x1b[0m\n", genVer),
+			want: fmt.Sprintf("\x1b[32m\"%s\"\x1b[0m\n", bumpedVersion),
+		},
+		{
+			name: "jq colorized quoted override untouched",
+			in:   fmt.Sprintf("\x1b[32m\"%s-rc1\"\x1b[0m\n", genVer),
+			want: fmt.Sprintf("\x1b[32m\"%s-rc1\"\x1b[0m\n", genVer),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := replaceExactVersion(tc.in, genVer, bumpedVersion); got != tc.want {
+				t.Errorf("replaceExactVersion(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }
