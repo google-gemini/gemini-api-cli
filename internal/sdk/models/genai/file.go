@@ -40,6 +40,16 @@ func (e Source) ToPointer() *Source {
 	return &e
 }
 
+// SourceValues returns every known Source value in schema order.
+func SourceValues() []Source {
+	return []Source{
+		SourceSourceUnspecified,
+		SourceUploaded,
+		SourceGenerated,
+		SourceRegistered,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *Source) IsExact() bool {
 	if e != nil {
@@ -67,6 +77,16 @@ const (
 
 func (e FileState) ToPointer() *FileState {
 	return &e
+}
+
+// FileStateValues returns every known FileState value in schema order.
+func FileStateValues() []FileState {
+	return []FileState{
+		FileStateStateUnspecified,
+		FileStateProcessing,
+		FileStateActive,
+		FileStateFailed,
+	}
 }
 
 // IsExact returns true if the value matches a known enum value, false otherwise.
