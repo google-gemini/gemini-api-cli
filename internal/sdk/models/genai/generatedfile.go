@@ -38,6 +38,16 @@ func (e GeneratedFileState) ToPointer() *GeneratedFileState {
 	return &e
 }
 
+// GeneratedFileStateValues returns every known GeneratedFileState value in schema order.
+func GeneratedFileStateValues() []GeneratedFileState {
+	return []GeneratedFileState{
+		GeneratedFileStateStateUnspecified,
+		GeneratedFileStateGenerating,
+		GeneratedFileStateGenerated,
+		GeneratedFileStateFailed,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *GeneratedFileState) IsExact() bool {
 	if e != nil {
