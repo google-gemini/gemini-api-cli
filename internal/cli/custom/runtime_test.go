@@ -172,6 +172,7 @@ func TestRegisterMountsRuntimeCommandsAsDynamic(t *testing.T) {
 		agentRun.Flags().String("body", "", "")
 		agentGroup.AddCommand(agentRun)
 		root.AddCommand(agentGroup)
+		root.AddCommand(&cobra.Command{Use: "auth"})
 		return root, envsGroup
 	}
 

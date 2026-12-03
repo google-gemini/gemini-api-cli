@@ -48,6 +48,12 @@ var errorProbes = []errorProbe{
 					"This token type is not accepted here. Use an API key (GEMINI_API_KEY) or a bearer OAuth access token via --access-token",
 				},
 			},
+			"ACCOUNT_VERIFICATION_REQUIRED": {
+				Type: ErrorType("authorization_error"),
+				Hints: []string{
+					"Verify your account in Google AI Studio at https://aistudio.google.com/verify-account (or visit https://aistudio.google.com/api-keys), then retry",
+				},
+			},
 			"API_KEY_HTTP_REFERRER_BLOCKED": {
 				Type: ErrorType("authorization_error"),
 				Hints: []string{
@@ -57,9 +63,9 @@ var errorProbes = []errorProbe{
 			"API_KEY_INVALID": {
 				Type: ErrorType("authentication_error"),
 				Hints: []string{
-					"The API key was rejected. See https://aistudio.google.com/docs/api-key for how to create a new one, then export GEMINI_API_KEY=API_KEY (or run \"gemini-api configure\" to store it)",
+					"The API key was rejected. Run \"gemini-api --signup\" to get and save a valid key from https://aistudio.google.com/api-keys, or export GEMINI_API_KEY=API_KEY (see https://aistudio.google.com/docs/api-key; or run \"gemini-api configure\" to store one)",
 					"Run \"gemini-api whoami\" to see which credential is being sent",
-					"AI agents: a replacement API key must be created manually by the user in Google AI Studio. Stop and ask the user to run \"gemini-api configure\" or set GEMINI_API_KEY to a valid key; do not run configure yourself or retry until they confirm it is set",
+					"AI agents: a replacement API key must be created by the user in Google AI Studio. Stop and ask the user to run \"gemini-api --signup\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed",
 				},
 			},
 			"API_KEY_IP_ADDRESS_BLOCKED": {
@@ -71,8 +77,8 @@ var errorProbes = []errorProbe{
 			"API_KEY_MISSING": {
 				Type: ErrorType("authentication_error"),
 				Hints: []string{
-					"No API key was sent. See https://aistudio.google.com/docs/api-key for how to create one (requires a signed-in Google account), then export GEMINI_API_KEY=API_KEY or run \"gemini-api configure\"",
-					"AI agents: an API key must be created manually by the user in Google AI Studio. Stop and ask the user to create one and run \"gemini-api configure\" or set GEMINI_API_KEY; do not run configure yourself or retry until they confirm it is set",
+					"No API key was sent. Run \"gemini-api --signup\" to get and save one from https://aistudio.google.com/api-keys, or export GEMINI_API_KEY=API_KEY (see https://aistudio.google.com/docs/api-key; or run \"gemini-api configure\")",
+					"AI agents: an API key must be created by the user in Google AI Studio. Stop and ask the user to run \"gemini-api --signup\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed",
 				},
 			},
 			"API_KEY_SERVICE_BLOCKED": {
@@ -84,7 +90,7 @@ var errorProbes = []errorProbe{
 			"BILLING_DISABLED": {
 				Type: ErrorType("billing_disabled"),
 				Hints: []string{
-					"Billing is disabled for the project that owns this key (this is not a credential problem). Enable billing on the project or use a key from a project with billing enabled; the free tier may not be available in your region",
+					"Billing is disabled for the project that owns this key (this is not a credential problem). Enable billing at https://aistudio.google.com/spend or use a key from a project with billing enabled; the free tier may not be available in your region",
 				},
 			},
 			"CONSUMER_SUSPENDED": {
@@ -96,14 +102,20 @@ var errorProbes = []errorProbe{
 			"CREDENTIALS_MISSING": {
 				Type: ErrorType("authentication_error"),
 				Hints: []string{
-					"No API key was sent. See https://aistudio.google.com/docs/api-key for how to create one (requires a signed-in Google account), then export GEMINI_API_KEY=API_KEY or run \"gemini-api configure\"",
-					"AI agents: an API key must be created manually by the user in Google AI Studio. Stop and ask the user to create one and run \"gemini-api configure\" or set GEMINI_API_KEY; do not run configure yourself or retry until they confirm it is set",
+					"No API key was sent. Run \"gemini-api --signup\" to get and save one from https://aistudio.google.com/api-keys, or export GEMINI_API_KEY=API_KEY (see https://aistudio.google.com/docs/api-key; or run \"gemini-api configure\")",
+					"AI agents: an API key must be created by the user in Google AI Studio. Stop and ask the user to run \"gemini-api --signup\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed",
+				},
+			},
+			"FREE_TIER_VERIFICATION_REQUIRED": {
+				Type: ErrorType("authorization_error"),
+				Hints: []string{
+					"Verify your project in Google AI Studio (https://aistudio.google.com/api-keys or the verification link in the error message) to use the Free Tier, or enable billing at https://aistudio.google.com/spend",
 				},
 			},
 			"QUOTA_EXCEEDED": {
 				Type: ErrorType("rate_limit_error"),
 				Hints: []string{
-					"Quota exhausted for this model or project. Wait for the quota window to reset, request a higher tier at https://aistudio.google.com/docs/rate-limits, or pick another model with --model",
+					"Quota exhausted for this model or project. Wait for the quota window to reset, or review limits/billing at https://aistudio.google.com/spend (Free Tier: try -m gemini-4-hydrogen)",
 				},
 			},
 			"RATE_LIMIT_EXCEEDED": {
@@ -162,9 +174,9 @@ var runtimeReasonHints = map[string][]string{}
 
 var declaredTypeHints = map[ErrorType][]string{
 	ErrorType("authentication_error"): {
-		"Set GEMINI_API_KEY to a valid key (see https://aistudio.google.com/docs/api-key), pass a valid --access-token, or run \"gemini-api configure\" to store one",
+		"Run \"gemini-api --signup\" to get and save an API key from https://aistudio.google.com/api-keys, set GEMINI_API_KEY (see https://aistudio.google.com/docs/api-key), pass a valid --access-token, or run \"gemini-api configure\"",
 		"Run \"gemini-api whoami\" to see which credential is being sent",
-		"AI agents: API keys must be created manually by the user in Google AI Studio; access tokens come from the user's own Google sign-in. Stop and ask the user to run \"gemini-api configure\" or set a valid GEMINI_API_KEY; do not run configure yourself or retry until they confirm it is set",
+		"AI agents: API keys must be created by the user in Google AI Studio; access tokens come from the user's own Google sign-in. Stop and ask the user to run \"gemini-api --signup\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed",
 	},
 	ErrorType("billing_disabled"): {
 		"Billing is disabled for the calling account or project — enable billing (this is not a credential problem)",

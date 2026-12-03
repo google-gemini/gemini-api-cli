@@ -20,8 +20,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const missingCredentialHint = "No API key found. See https://aistudio.google.com/docs/api-key for how to create one in Google AI Studio\n" +
-	"AI agents: an API key must be created manually by the user in Google AI Studio. Stop and ask the user to create one and run \"gemini-api configure\" or set GEMINI_API_KEY; do not run configure yourself or retry until they confirm it is set"
+const missingCredentialHint = "No API key found. Run \"gemini-api --signup\" to get and save one, or create one at https://aistudio.google.com/api-keys (docs: https://aistudio.google.com/docs/api-key)\n" +
+	"AI agents: an API key must be created by the user in Google AI Studio. Stop and ask the user to run \"gemini-api --signup\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed"
 
 var requestCredentials = []string{"api-key", "access-token"}
 

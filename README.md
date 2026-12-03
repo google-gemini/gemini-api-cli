@@ -70,18 +70,25 @@ Download prebuilt archives for macOS, Linux, and Windows from [GitHub Releases](
 
 ### 1. Configure your API key
 
-Create an API key in Google AI Studio (see the [Gemini API key docs](https://aistudio.google.com/docs/api-key)) and make it available to your shell or your agent's subprocess environment:
+Get a Gemini API key in Google AI Studio, verify it, and save it to your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager; falls back to `~/.config/gemini-api/config.yaml`):
+
+```bash
+gemini-api --signup
+```
+
+Or create an API key at [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) (see the [Gemini API key docs](https://aistudio.google.com/docs/api-key)) and make it available to your shell, CI job, or agent's subprocess environment:
 
 ```bash
 export GEMINI_API_KEY="YOUR_API_KEY"
 ```
 
-> **Workstation tip:** To persist your key in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager) or `~/.config/gemini-api/config.yaml`, run `gemini-api configure --api-key "YOUR_API_KEY"` or open the interactive form with `gemini-api configure --interactive`. Check your active configuration and credential source at any time with `gemini-api whoami`.
+> **Workstation tip:** You can also run `gemini-api auth signup`, store an existing key directly with `gemini-api configure --api-key "YOUR_API_KEY"`, or open the settings form with `gemini-api configure --interactive`. Check your active configuration and credential source at any time with `gemini-api whoami`.
 
-Verify your setup locally with `--dry-run` (no network call), then remove `--dry-run` to call the API:
+Verify your setup locally with `--dry-run` (no network call), then remove `--dry-run` to call the API. On the Free Tier, pass `-m gemini-4-hydrogen`; the default `gemini-4-neon` model and image, video, and music commands require a Paid API key ([add billing](https://aistudio.google.com/spend)):
 
 ```bash
 gemini-api generate "Hello from my agent" --dry-run
+gemini-api generate -m gemini-4-hydrogen "Hello from my agent"
 gemini-api generate "Hello from my agent"
 ```
 
@@ -142,7 +149,7 @@ Run `gemini-api --help` to see all top-level commands, or `gemini-api <command> 
 | | `gemini-api models` | *(bare catalog)*, `list` (`--all`), `get` | View the offline model catalog, or query live API models (`list`, `get`) |
 | | `gemini-api voices` | `create`, `list` (`--all`), `get`, `delete` | Design, replicate, list, inspect, and delete custom voices |
 | | `gemini-api configure` | `--api-key`, `--interactive`, `--output-format` | Configure authentication, global parameters, and persistent preferences |
-| | `gemini-api auth` / `whoami` | `auth login`, `auth whoami`, `auth logout` | Manage stored credentials (`auth`) or inspect active authentication and configuration (`whoami`) |
+| | `gemini-api auth` / `whoami` | `--signup`, `auth signup`, `auth login`, `auth whoami`, `auth logout` | Get and save an API key (`--signup`, `auth signup`), manage stored credentials (`auth`), or inspect active configuration (`whoami`) |
 | | `gemini-api install-skill` | `--agent` *(repeatable, or `all`)*, `--global`, `--dry-run` | Install the embedded `gemini-api-cli` agent skill for Antigravity and other coding agents |
 | **Advanced** | `gemini-api environments` | `create`, `list`, `get`, `delete`, `files` (`list`, `upload`, `download`), `connect`, `poll`, `serve` | Manage sandbox environments, upload/list/download environment files, or run [self-hosted environments](docs/self-hosted/README.md) |
 | | `gemini-api credentials` | `create`, `list`, `get`, `update`, `delete` | Manage stored server-side credentials for managed agents |

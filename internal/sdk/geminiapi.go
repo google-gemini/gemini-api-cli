@@ -68,7 +68,7 @@ func Pointer[T any](v T) *T { return &v }
 //
 // Get started:
 //
-//	Set GEMINI_API_KEY, or run: gemini-api configure
+//	Run: gemini-api --signup (or set GEMINI_API_KEY / run: gemini-api configure)
 //	Then run a model or managed agent: gemini-api agent --help
 //	Add --dry-run to preview any API call without sending it.
 type GeminiAPI struct {
