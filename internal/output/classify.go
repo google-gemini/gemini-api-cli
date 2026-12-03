@@ -202,6 +202,7 @@ func Classify(cmd *cobra.Command, err error) Classification {
 	}
 
 	bodyMap, errorObject := parseClassificationBody(c.RawBody, &c)
+	c.Message = classificationMessage(bodyMap, errorObject, err, c.RawBody)
 	useReasonRule := false
 	var ruleHints []string
 
@@ -253,6 +254,22 @@ func Classify(cmd *cobra.Command, err error) Classification {
 		if c.Type == "" {
 			c.Type = classifyStatuslessError(err, c.Origin)
 		}
+		if c.StatusCode == 402 && c.Type != ErrorTypeBillingDisabled {
+			c.Type = ErrorTypeBillingDisabled
+			ruleHints = nil
+			useReasonRule = false
+		} else if c.StatusCode == 429 && c.Type == ErrorTypeRateLimit && isZeroQuotaRateLimit(errorObject, c.Message) {
+			c.Type = ErrorTypeBillingDisabled
+			ruleHints = []string{"This resource has a quota limit of 0 on the current tier — retrying will not help. Upgrade to a paid billing tier or use a paid API key"}
+			if declared, ok := declaredTypeHints[ErrorTypeBillingDisabled]; ok {
+				ruleHints = append(ruleHints, declared...)
+			}
+			useReasonRule = true
+		} else if c.StatusCode == 400 && c.Type == ErrorTypeValidation && isBillingErrorMessage(c.Message) {
+			c.Type = ErrorTypeBillingDisabled
+			ruleHints = nil
+			useReasonRule = false
+		}
 		if c.Type == ErrorTypeAuthorization && c.StatusCode == 403 && flagutil.CredentialsMissing(cmd) {
 			c.Type = ErrorTypeAuthentication
 			c.credentialsMissing = true
@@ -275,7 +292,6 @@ func Classify(cmd *cobra.Command, err error) Classification {
 		}
 	}
 
-	c.Message = classificationMessage(bodyMap, errorObject, err, c.RawBody)
 	c.Hints = assembleHints(cmd, err, c, bodyMap, errorObject, ruleHints, useReasonRule)
 	return c
 }
@@ -450,6 +466,8 @@ func classifyHTTPStatus(statusCode int) ErrorType {
 	switch {
 	case statusCode == 401:
 		return ErrorTypeAuthentication
+	case statusCode == 402:
+		return ErrorTypeBillingDisabled
 	case statusCode == 403:
 		return ErrorTypeAuthorization
 	case statusCode == 404:
@@ -463,6 +481,109 @@ func classifyHTTPStatus(statusCode int) ErrorType {
 	default:
 		return ErrorTypeAPI
 	}
+}
+
+// isZeroQuotaRateLimit reports whether an HTTP 429 response represents a
+// zero-limit quota wall (such as a paid-only model on the free tier) rather
+// than a transient rate limit that can be resolved by retrying.
+func isZeroQuotaRateLimit(errorObject map[string]any, message string) bool {
+	return hasZeroLimitInMessage(message) || hasZeroQuotaFailureViolation(errorObject)
+}
+
+func hasZeroLimitInMessage(message string) bool {
+	lower := strings.ToLower(message)
+	for idx := 0; idx < len(lower); {
+		pos := strings.Index(lower[idx:], "limit:")
+		if pos < 0 {
+			return false
+		}
+		rest := lower[idx+pos+len("limit:"):]
+		trimmed := strings.TrimLeft(rest, " \t")
+		if strings.HasPrefix(trimmed, "0") {
+			if len(trimmed) == 1 || ((trimmed[1] < '0' || trimmed[1] > '9') && trimmed[1] != '.') {
+				return true
+			}
+		}
+		idx += pos + len("limit:")
+	}
+	return false
+}
+
+func hasZeroQuotaFailureViolation(errorObject map[string]any) bool {
+	details, _ := errorObject["details"].([]any)
+	for _, rawDetail := range details {
+		detail, _ := rawDetail.(map[string]any)
+		if detail == nil {
+			continue
+		}
+		detailType, _ := detail["@type"].(string)
+		if !strings.HasSuffix(detailType, "google.rpc.QuotaFailure") {
+			continue
+		}
+		violations, _ := detail["violations"].([]any)
+		for _, rawViolation := range violations {
+			v, _ := rawViolation.(map[string]any)
+			if v == nil {
+				continue
+			}
+			if val, exists := v["quotaValue"]; exists && isJSONZero(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isJSONZero(val any) bool {
+	switch v := val.(type) {
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return i == 0
+		}
+		if f, err := v.Float64(); err == nil {
+			return f == 0
+		}
+	case float64:
+		return v == 0
+	case int:
+		return v == 0
+	case int64:
+		return v == 0
+	case string:
+		return strings.TrimSpace(v) == "0"
+	}
+	return false
+}
+
+// isBillingErrorMessage reports whether an HTTP 400 error message without a
+// structured BILLING_DISABLED ErrorInfo reason describes a billing requirement
+// or billing-account failure rather than a request-parameter validation error.
+func isBillingErrorMessage(message string) bool {
+	lower := strings.ToLower(message)
+	for _, marker := range []string{
+		"enable billing",
+		"billing to be enabled",
+		"billing must be enabled",
+		"billing is disabled",
+		"billing is not enabled",
+		"requires billing",
+		"billed users",
+		"billed account",
+		"billing account",
+		"prepayment",
+		"prepay",
+		"spending cap",
+		"spend cap",
+		"docs/billing",
+		"aistudio.google.com/billing",
+		"ai.studio/billing",
+		"ai.studio/spend",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func classifyStatuslessError(err error, origin ErrorOrigin) ErrorType {
