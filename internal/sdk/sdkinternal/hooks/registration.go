@@ -31,6 +31,7 @@ func initHooks(h *Hooks) {
 	h.registerAfterSuccessHook(contractHook)
 
 	interactionErrors := &interactionErrorHook{}
+	h.registerSDKInitHook(interactionErrors)
 	h.registerBeforeRequestHook(interactionErrors)
 	h.registerAfterSuccessHook(interactionErrors)
 	h.registerAfterErrorHook(interactionErrors)

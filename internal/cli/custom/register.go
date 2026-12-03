@@ -163,6 +163,9 @@ func register(root *cobra.Command) error {
 		usage.MarkDynamic(installSkillCmd)
 		root.AddCommand(installSkillCmd)
 	}
+	if err := attachSignup(root); err != nil {
+		return fmt.Errorf("signup: %w", err)
+	}
 	if err := attachInteractionInputs(root); err != nil {
 		return err
 	}

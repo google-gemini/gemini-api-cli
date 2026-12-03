@@ -932,3 +932,471 @@ func TestUserAgentBuilderAndHook(t *testing.T) {
 		t.Errorf("SDKInit UserAgent = %q, want %q", cfg.UserAgent, want)
 	}
 }
+
+type stubHookHTTPClient struct {
+	res *http.Response
+	err error
+}
+
+func (s stubHookHTTPClient) Do(*http.Request) (*http.Response, error) {
+	return s.res, s.err
+}
+
+func TestFreeTierAndBillingErrorHints(t *testing.T) {
+	tests := []struct {
+		name          string
+		operationID   string
+		statusCode    int
+		contentType   string
+		retryAfter    string
+		body          string
+		wantHints     []string
+		wantOmitTypes bool
+	}{
+		{
+			name:          "free_tier_zero_limit_429_with_retry_after",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			retryAfter:    "60",
+			body:          `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for model gemini-4-neon (limit: 0 requests per minute on Free Tier). Please upgrade your tier at https://ai.dev/rate-limit."}}`,
+			wantHints:     []string{freeTierZeroQuotaHint, freeTierModelFallbackHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "free_tier_zero_limit_429_hidden_numeric_limit",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			retryAfter:    "60",
+			body:          `{"error":{"code":"rate_limit_exceeded","message":"Rate limit exceeded for model gemini-nano-banana-2.1 (requests per day on Free Tier). Please upgrade your tier at https://ai.dev/rate-limit."}}`,
+			wantHints:     []string{freeTierZeroQuotaHint, freeTierModelFallbackHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "free_tier_zero_limit_429_sse_framed",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "text/event-stream",
+			retryAfter:    "30",
+			body:          "event: error\ndata: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit exceeded for model lyria-3.5 (limit: 0 requests per minute on Free Tier). Please upgrade your tier at https://ai.dev/rate-limit.\"}}\n\n",
+			wantHints:     []string{freeTierZeroQuotaHint, freeTierModelFallbackHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "free_tier_zero_limit_429_legacy_quota_failure",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			body:          `{"error":{"code":429,"message":"You exceeded your current quota.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-4-neon\nPlease retry in 42s.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaValue":"0"}]}]}}`,
+			wantHints:     []string{freeTierZeroQuotaHint, freeTierModelFallbackHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "project_monthly_spend_cap_429",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			retryAfter:    "60",
+			body:          `{"error":{"code":"too_many_requests","message":"Your project has exceeded its monthly spending cap. Please go to AI Studio at https://ai.studio/spend to manage your project spend cap. Learn more at https://ai.google.dev/gemini-api/docs/billing#project-spend-caps. "}}`,
+			wantHints:     []string{monthlySpendCapHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "billing_account_monthly_spend_cap_429",
+			operationID:   "ModelsList",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"too_many_requests","message":"Your billing account has exceeded its monthly spending cap. Please go to AI Studio at https://ai.studio/billing to manage your billing. "}}`,
+			wantHints:     []string{monthlySpendCapHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "depleted_prepay_402",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusPaymentRequired,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"payment_required","message":"Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. "}}`,
+			wantHints:     []string{depletedPrepayHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "depleted_prepay_402_non_interaction_rpc_status",
+			operationID:   "CreateVoice",
+			statusCode:    http.StatusPaymentRequired,
+			contentType:   "application/json",
+			body:          `{"error":{"code":429,"message":"Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing.","status":"RESOURCE_EXHAUSTED"}}`,
+			wantHints:     []string{depletedPrepayHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "generic_payment_required_402_mentions_prepay_without_claiming_depleted",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusPaymentRequired,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"payment_required","message":"Prepay is not enabled for this project."}}`,
+			wantHints:     []string{paymentRequiredHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "billed_only_region_400",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json; charset=utf-8",
+			body:          `{"error":{"code":"invalid_request","message":"Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio to proceed."}}`,
+			wantHints:     []string{billedOnlyRegionHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "project_verification_required_403_generic",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"permission_denied","message":"Your project must be verified before it can use the Gemini API Free tier. Verify the project in Google AI Studio, or set up billing at https://aistudio.google.com/billing to use the paid tier instead."}}`,
+			wantHints:     []string{projectVerificationHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "project_verification_required_403_with_project_link",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"permission_denied","message":"Project 987654321 must be verified before it can use the Gemini API Free tier. Verify the project at https://aistudio.google.com/verify?project=987654321, or set up billing at https://aistudio.google.com/billing to use the paid tier instead."}}`,
+			wantHints:     []string{"Verify your project in Google AI Studio at https://aistudio.google.com/verify?project=987654321, or enable billing at https://aistudio.google.com/spend"},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "depleted_prepay_429_without_http_header_override",
+			operationID:   "ModelsList",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			retryAfter:    "60",
+			body:          `{"error":{"code":429,"message":"Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ","status":"RESOURCE_EXHAUSTED"}}`,
+			wantHints:     []string{depletedPrepayHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "account_verification_required_403",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"permission_denied","message":"Your account must be verified before it can continue using the Gemini API. Verify your account at https://aistudio.google.com/verify-account."}}`,
+			wantHints:     []string{accountVerificationHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "free_tier_unavailable_for_project_403",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"permission_denied","message":"The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."}}`,
+			wantHints:     []string{projectFreeTierUnavailableHint},
+			wantOmitTypes: true,
+		},
+		{
+			name:          "billing_account_delinquent_403",
+			operationID:   "CreateInteraction",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"permission_denied","message":"Your billing account has an outstanding balance. Make a payment at https://aistudio.google.com/billing to restore service. For more information, see https://ai.google.dev/gemini-api/docs/troubleshooting#project-unavailable."}}`,
+			wantHints:     []string{billingDelinquentHint},
+			wantOmitTypes: true,
+		},
+		// Negative cases: must return nil hints and leave response untouched.
+		{
+			name:        "burst_rpm_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			retryAfter:  "51",
+			body:        `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for model gemini-4-hydrogen (limit: 5 requests per minute on Free Tier). Please retry in 51s or upgrade your tier at https://ai.dev/rate-limit."}}`,
+		},
+		{
+			name:        "burst_tpm_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for model gemini-4-neon (limit: 1000000 input tokens per minute). Please retry in 10s or upgrade your tier at https://ai.dev/rate-limit."}}`,
+		},
+		{
+			name:        "fractional_limit_429_not_misclassified_as_zero",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for model gemini-4-hydrogen (limit: 0.5 requests per second). Please retry in 2s or upgrade your tier at https://ai.dev/rate-limit."}}`,
+		},
+		{
+			name:        "hidden_daily_limit_429_with_retry_later_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"quota_exceeded","message":"Rate limit exceeded for model gemini-4-hydrogen (requests per day on Free Tier). Please retry later or upgrade your tier at https://ai.dev/rate-limit."}}`,
+		},
+		{
+			name:        "velocity_qps_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"The query-per-second (QPS) limit for identical or near-identical request payloads has been exceeded. See https://ai.dev/rate-limit to manage your rate limits."}}`,
+		},
+		{
+			name:        "global_qps_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"Reached global per-model QPS quota."}}`,
+		},
+		{
+			name:        "ten_minute_project_spend_cap_throttle_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. Please raise your project spend cap or wait before retrying."}}`,
+		},
+		{
+			name:        "spend_based_rate_limit_429_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"code":"too_many_requests","message":"You exceeded your spend-based rate limit. Please reduce the rate of your requests or wait before retrying."}}`,
+		},
+		{
+			name:        "subscription_402_not_misclassified_as_prepay",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusPaymentRequired,
+			contentType: "application/json",
+			body:        `{"error":{"code":"payment_required","message":"You've reached today's AI Pro limit for gemini-4-neon in third-party apps."}}`,
+		},
+		{
+			name:        "subscription_credits_depleted_402_not_misclassified_as_prepay",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusPaymentRequired,
+			contentType: "application/json",
+			body:        `{"error":{"code":"payment_required","message":"Your AI Ultra subscription credits are depleted for today."}}`,
+		},
+		{
+			name:        "non_depletion_prepay_402_without_payment_required_code_not_misclassified",
+			operationID: "ModelsList",
+			statusCode:  http.StatusPaymentRequired,
+			contentType: "application/json",
+			body:        `{"error":{"code":402,"message":"Prepay is not enabled for this project.","status":"FAILED_PRECONDITION"}}`,
+		},
+		{
+			name:        "invalid_argument_400_not_misclassified",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"code":"invalid_request","message":"Invalid input received."}}`,
+		},
+		{
+			name:        "unsupported_location_400_not_misclassified_as_free_tier_billing",
+			operationID: "CreateInteraction",
+			statusCode:  http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"code":"invalid_request","message":"This API is not available in your current location. See https://ai.google.dev/gemini-api/docs/available-regions."}}`,
+		},
+		{
+			name:        "verification_403_with_error_info_defers_to_overlay",
+			operationID: "ModelsList",
+			statusCode:  http.StatusForbidden,
+			contentType: "application/json",
+			body:        `{"error":{"code":403,"message":"Your project must be verified before it can use the Gemini API Free tier.","status":"PERMISSION_DENIED","details":[{"reason":"FREE_TIER_VERIFICATION_REQUIRED"}]}}`,
+		},
+	}
+
+	hook := &interactionErrorHook{}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hdr := http.Header{"Content-Type": []string{tc.contentType}}
+			if tc.retryAfter != "" {
+				hdr.Set("Retry-After", tc.retryAfter)
+			}
+			res := &http.Response{
+				StatusCode: tc.statusCode,
+				Header:     hdr,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+
+			gotRes, gotErr := hook.AfterError(AfterErrorContext{HookContext: HookContext{OperationID: tc.operationID}}, res, nil)
+			if len(tc.wantHints) == 0 {
+				if gotErr != nil || gotRes != res {
+					t.Fatalf("AfterError(%s) = (%v, %v), want original response and nil error", tc.name, gotRes, gotErr)
+				}
+				return
+			}
+			if gotRes != nil {
+				t.Fatalf("AfterError(%s) response = %v, want nil", tc.name, gotRes)
+			}
+			var failEarly *FailEarly
+			if !errors.As(gotErr, &failEarly) {
+				t.Fatalf("AfterError(%s) error = %T %v, want *FailEarly", tc.name, gotErr, gotErr)
+			}
+			var apiErr *apiHTTPError
+			if !errors.As(failEarly.Cause, &apiErr) {
+				t.Fatalf("AfterError(%s) cause = %T %v, want *apiHTTPError", tc.name, failEarly.Cause, failEarly.Cause)
+			}
+			if !slices.Equal(apiErr.CLIHints(), tc.wantHints) {
+				t.Errorf("AfterError(%s) hints = %q, want %q", tc.name, apiErr.CLIHints(), tc.wantHints)
+			}
+			if apiErr.CLIOmitTypeHints() != tc.wantOmitTypes {
+				t.Errorf("AfterError(%s) CLIOmitTypeHints() = %v, want %v", tc.name, apiErr.CLIOmitTypeHints(), tc.wantOmitTypes)
+			}
+		})
+	}
+}
+
+func TestNonRetryableQuotaClientShortCircuitsOnlyPermanent429(t *testing.T) {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/v1beta/models", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequestWithContext() failed: %v", err)
+	}
+
+	// Permanent 429 fails fast at the client layer and unwraps cleanly through AfterError.
+	permRes := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"application/json"}, "Retry-After": []string{"60"}},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"too_many_requests","message":"Rate limit exceeded for model gemini-4-neon (limit: 0 requests per minute on Free Tier). Please upgrade your tier at https://ai.dev/rate-limit."}}`)),
+	}
+	h := New()
+	cfg := h.SDKInit(config.SDKConfiguration{Client: stubHookHTTPClient{res: permRes}})
+	gotRes, gotErr := cfg.Client.Do(req)
+	if gotRes != nil || gotErr == nil {
+		t.Fatalf("Client.Do(permanent 429) = (%v, %v), want (nil, *apiHTTPError)", gotRes, gotErr)
+	}
+	wrapped := fmt.Errorf("error sending request: %w", gotErr)
+	_, afterErr := h.AfterError(AfterErrorContext{HookContext: HookContext{OperationID: "ModelsList"}}, nil, wrapped)
+	var apiErr *apiHTTPError
+	if !errors.As(afterErr, &apiErr) || !apiErr.CLIOmitTypeHints() || apiErr.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("AfterError(wrapped permanent 429) = %T %v, want *apiHTTPError with OmitTypeHints=true", afterErr, afterErr)
+	}
+
+	// Transient 429 returns the response with its body intact (and any blobstore URI redacted) so utils.Retry can retry.
+	const (
+		burstBody         = `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for blobstore:///bucket/secret (limit: 5 requests per minute on Free Tier). Please retry in 10s or upgrade your tier at https://ai.dev/rate-limit."}}`
+		wantBurstRestored = `{"error":{"code":"too_many_requests","message":"Rate limit exceeded for [internal-file-uri] (limit: 5 requests per minute on Free Tier). Please retry in 10s or upgrade your tier at https://ai.dev/rate-limit."}}`
+	)
+	burstRes := &http.Response{
+		StatusCode:    http.StatusTooManyRequests,
+		ContentLength: int64(len(burstBody)),
+		Header:        http.Header{"Content-Type": []string{"application/json"}, "Retry-After": []string{"10"}},
+		Body:          io.NopCloser(strings.NewReader(burstBody)),
+	}
+	burstCfg := h.SDKInit(config.SDKConfiguration{Client: stubHookHTTPClient{res: burstRes}})
+	passRes, passErr := burstCfg.Client.Do(req)
+	if passErr != nil || passRes != burstRes {
+		t.Fatalf("Client.Do(burst 429) = (%v, %v), want original response and nil error", passRes, passErr)
+	}
+	restored, readErr := io.ReadAll(passRes.Body)
+	if readErr != nil || string(restored) != wantBurstRestored {
+		t.Errorf("restored burst 429 body = (%q, %v), want (%q, nil)", string(restored), readErr, wantBurstRestored)
+	}
+	if passRes.ContentLength != int64(len(wantBurstRestored)) {
+		t.Errorf("passRes.ContentLength = %d, want %d", passRes.ContentLength, len(wantBurstRestored))
+	}
+
+	// Verify exact maxRetryInspectBodyBytes inspection boundary and SSE unframing.
+	const (
+		prefix = `{"error":{"code":"too_many_requests","message":"Rate limit exceeded (limit: 0 requests per minute). Please upgrade your tier.","pad":"`
+		suffix = `"}}`
+	)
+	exactBody := prefix + strings.Repeat("a", maxRetryInspectBodyBytes-len(prefix)-len(suffix)) + suffix
+	exactRes := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(exactBody)),
+	}
+	if r, e := h.SDKInit(config.SDKConfiguration{Client: stubHookHTTPClient{res: exactRes}}).Client.Do(req); r != nil || e == nil {
+		t.Errorf("Client.Do(exact maxRetryInspectBodyBytes) = (%v, %v), want (nil, *apiHTTPError)", r, e)
+	}
+
+	overBody := prefix + strings.Repeat("a", maxRetryInspectBodyBytes+1-len(prefix)-len(suffix)) + suffix
+	overRes := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(overBody)),
+	}
+	overGot, overErr := h.SDKInit(config.SDKConfiguration{Client: stubHookHTTPClient{res: overRes}}).Client.Do(req)
+	if overErr != nil || overGot != overRes {
+		t.Fatalf("Client.Do(over maxRetryInspectBodyBytes) = (%v, %v), want original response and nil error", overGot, overErr)
+	}
+	overRestored, overReadErr := io.ReadAll(overGot.Body)
+	if overReadErr != nil || len(overRestored) != len(overBody) {
+		t.Errorf("oversized 429 body read = (len %d, err %v), want (len %d, nil)", len(overRestored), overReadErr, len(overBody))
+	}
+	_ = overGot.Body.Close()
+
+	// SSE-framed permanent 429 is unframed and re-typed as application/json.
+	sseRes := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "Content-Length": []string{"999"}},
+		Body:       io.NopCloser(strings.NewReader("event: error\ndata: {\"error\":{\"code\":\"too_many_requests\",\"message\":\"Your project has exceeded its monthly spending cap.\"}}\n\n")),
+	}
+	_, sseErr := h.SDKInit(config.SDKConfiguration{Client: stubHookHTTPClient{res: sseRes}}).Client.Do(req)
+	var sseAPIErr *apiHTTPError
+	if !errors.As(sseErr, &sseAPIErr) || sseRes.Header.Get("Content-Type") != "application/json" || sseRes.Header.Get("Content-Length") != "" {
+		t.Errorf("SSE 429 = (err %v, ct %q, cl %q), want *apiHTTPError with application/json and cleared Content-Length", sseErr, sseRes.Header.Get("Content-Type"), sseRes.Header.Get("Content-Length"))
+	}
+}
+
+type failingReadCloser struct {
+	prefix   string
+	sent     bool
+	readErr  error
+	closeErr error
+}
+
+func (f *failingReadCloser) Read(p []byte) (int, error) {
+	if !f.sent && f.prefix != "" {
+		f.sent = true
+		n := copy(p, f.prefix)
+		return n, nil
+	}
+	if f.readErr != nil {
+		return 0, f.readErr
+	}
+	return 0, io.EOF
+}
+
+func (f *failingReadCloser) Close() error { return f.closeErr }
+
+func TestNormalizeBillingOrTierErrorPropagatesBodyErrorsAndPreservesNonNilRes(t *testing.T) {
+	readBoom := errors.New("truncated body read")
+	readRes := &http.Response{
+		StatusCode: http.StatusPaymentRequired,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       &failingReadCloser{prefix: `{"error":`, readErr: readBoom},
+	}
+	hook := &interactionErrorHook{}
+	gotRes, gotErr := hook.AfterError(AfterErrorContext{HookContext: HookContext{OperationID: "ModelsList"}}, readRes, nil)
+	if gotRes != readRes || !errors.Is(gotErr, readBoom) {
+		t.Fatalf("AfterError(read error) = (%v, %v), want (original res, %v)", gotRes, gotErr, readBoom)
+	}
+	partial, err := io.ReadAll(gotRes.Body)
+	if err != nil || string(partial) != `{"error":` {
+		t.Errorf("restored partial body = (%q, %v), want (`{\"error\":`, nil)", string(partial), err)
+	}
+
+	closeBoom := errors.New("body close failed")
+	closeRes := &http.Response{
+		StatusCode: http.StatusPaymentRequired,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       &failingReadCloser{prefix: `{"error":{"code":"payment_required","message":"Your prepayment credits are depleted."}}`, closeErr: closeBoom},
+	}
+	gotCloseRes, gotCloseErr := hook.AfterError(AfterErrorContext{HookContext: HookContext{OperationID: "ModelsList"}}, closeRes, nil)
+	if gotCloseRes != closeRes || !errors.Is(gotCloseErr, closeBoom) {
+		t.Fatalf("AfterError(close error) = (%v, %v), want (original res, %v)", gotCloseRes, gotCloseErr, closeBoom)
+	}
+
+	// When both a non-nil response and an *apiHTTPError are passed, AfterError
+	// keeps the response rather than short-circuiting as a nil-response transport error.
+	existingErr := &apiHTTPError{StatusCode: http.StatusTooManyRequests, Body: "{}"}
+	nonNilRes := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{}`)),
+	}
+	keptRes, keptErr := hook.AfterError(AfterErrorContext{HookContext: HookContext{OperationID: "ModelsList"}}, nonNilRes, existingErr)
+	if keptRes != nonNilRes || !errors.Is(keptErr, existingErr) {
+		t.Errorf("AfterError(non-nil res, *apiHTTPError) = (%v, %v), want (nonNilRes, existingErr)", keptRes, keptErr)
+	}
+}

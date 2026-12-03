@@ -57,7 +57,7 @@ func NewRootCommand() (*cobra.Command, error) {
 	rootCmd := &cobra.Command{
 		Use:           "gemini-api",
 		Short:         "Gemini API: Use the Gemini Interactions API and managed-agent platform from the command line",
-		Long:          "Gemini API: Use the Gemini Interactions API and managed-agent platform from the command line.\n\nGet started:\n  Set GEMINI_API_KEY, or run: gemini-api configure\n  Then run a model or managed agent: gemini-api agent --help\n  Add --dry-run to preview any API call without sending it.",
+		Long:          "Gemini API: Use the Gemini Interactions API and managed-agent platform from the command line.\n\nGet started:\n  Run: gemini-api --signup (or set GEMINI_API_KEY / run: gemini-api configure)\n  Then run a model or managed agent: gemini-api agent --help\n  Add --dry-run to preview any API call without sending it.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
