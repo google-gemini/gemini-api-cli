@@ -45,7 +45,8 @@ The version defaults to the SDK version set during generation, but can be
 overridden at build time using Go linker flags:
 
   go build -ldflags "-X main.version=x.y.z -X main.buildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" ./cmd/gemini-api`,
-		Args: cobra.NoArgs,
+		Annotations: map[string]string{"speakeasy_config_optional": "true"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if usage.UsageRequested(cmd) {
 				return usage.EmitSchema(cmd, cmd.OutOrStdout())

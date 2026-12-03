@@ -2540,33 +2540,49 @@ func buildUnionField(cmd *cobra.Command, root reflect.Value, m FlagMeta) error {
 		// Variant fields are always *VariantType pointers
 		variantType := variantStructField.Type.Elem()
 
-		// Priority 2: Variant-level JSON flag
+		// Priority 2: Variant-level JSON flag, with that variant's expanded
+		// field flags applied on top
 		if FlagChanged(cmd, v.FlagName) {
 			jsonStr, _ := GetStringFlag(cmd, v.FlagName)
 			variantPtr := reflect.New(variantType)
 			if err := utils.UnmarshalJsonFromString(jsonStr, variantPtr.Interface(), ""); err != nil {
 				return newDecodeError("invalid value for --"+v.FlagName, err)
 			}
+			if err := enforceStrictOrWarn(cmd, verifyBodyKeys("--"+v.FlagName, []byte(jsonStr), variantPtr, nil)); err != nil {
+				return err
+			}
 			injectDiscriminator(variantPtr.Elem(), u.DiscriminatorKey, v.DiscriminatorValue)
+			if v.CanExpand {
+				for _, fm := range relaxVariantFields(v.Fields) {
+					if err := buildFieldOnValue(cmd, variantPtr.Elem(), fm); err != nil {
+						return err
+					}
+				}
+			}
 			unionVal := assembleUnionValue(unionType, v.FieldName, variantPtr)
 			setUnionFieldValue(unionField, unionVal, isPtr)
 			return nil
 		}
 
-		// Priority 3: Expanded variant fields
+		// Priority 3: Expanded variant fields, layered over the same variant
+		// when --body or stdin already supplied it
 		if v.CanExpand {
-			variantVal := reflect.New(variantType).Elem()
+			variantPtr := reflect.New(variantType)
+			fields := v.Fields
+			if existing := existingUnionVariant(unionField, v.FieldName); existing.IsValid() {
+				variantPtr.Elem().Set(existing.Elem())
+				fields = relaxVariantFields(fields)
+			}
+			variantVal := variantPtr.Elem()
 			injectDiscriminator(variantVal, u.DiscriminatorKey, v.DiscriminatorValue)
 
 			// Build variant fields using the same per-kind builders
-			for _, fm := range v.Fields {
+			for _, fm := range fields {
 				if err := buildFieldOnValue(cmd, variantVal, fm); err != nil {
 					return err
 				}
 			}
 
-			variantPtr := reflect.New(variantType)
-			variantPtr.Elem().Set(variantVal)
 			unionVal := assembleUnionValue(unionType, v.FieldName, variantPtr)
 			setUnionFieldValue(unionField, unionVal, isPtr)
 			return nil
@@ -2574,6 +2590,35 @@ func buildUnionField(cmd *cobra.Command, root reflect.Value, m FlagMeta) error {
 	}
 
 	return nil
+}
+
+// existingUnionVariant returns the variant pointer already stored on a union
+// field, or an invalid Value when the field is unset or holds another variant.
+func existingUnionVariant(unionField reflect.Value, variantFieldName string) reflect.Value {
+	union := unionField
+	if union.Kind() == reflect.Ptr {
+		if union.IsNil() {
+			return reflect.Value{}
+		}
+		union = union.Elem()
+	}
+	variant := union.FieldByName(variantFieldName)
+	if !variant.IsValid() || variant.Kind() != reflect.Ptr || variant.IsNil() {
+		return reflect.Value{}
+	}
+	return variant
+}
+
+// relaxVariantFields keeps unset variant field flags from requiring or
+// defaulting values that an earlier source already supplied.
+func relaxVariantFields(fields []FlagMeta) []FlagMeta {
+	relaxed := make([]FlagMeta, len(fields))
+	copy(relaxed, fields)
+	for i := range relaxed {
+		relaxed[i].Required = false
+		relaxed[i].HasDefault = false
+	}
+	return relaxed
 }
 
 // setUnionFieldValue sets a union field on the request struct.
