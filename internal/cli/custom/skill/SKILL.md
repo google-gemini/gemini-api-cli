@@ -7,7 +7,7 @@ The `gemini-api` CLI exposes every Gemini API resource as a shell subcommand. Co
 
 ## CLI vs SDK
 
-**CLI for shell work, SDK for application code.** Use `gemini-api` from terminals, scripts, and CI jobs to generate media files, analyze local PDFs or recordings, run Deep Research, and manage agent sandboxes (`gemini-api` is a stateless Gemini API client, distinct from the interactive `@google/gemini-cli` coding agent). Use the Google GenAI SDKs (`gemini-api-dev`, `gemini-live-api-dev`) when calls live inside application source or need bidirectional Live API WebSockets.
+**CLI for shell work, SDK for application code.** Use `gemini-api` from terminals, scripts, and CI jobs to generate media files, analyze local PDFs or recordings, run Deep Research, and manage agent sandboxes (`gemini-api` is a stateless Gemini API client, distinct from the interactive `@google/gemini-cli` coding agent). Use the Google GenAI SDKs (`gemini-api-dev`, `gemini-live-api-dev`, `genie-4-live-world`) when calls live inside application source or need bidirectional Live API / Live Interactions WebSockets or WebRTC.
 
 ## Install and auth
 
@@ -36,7 +36,7 @@ Run `gemini-api --help` to list commands, or `<subcommand> --help` for flags and
 | Command | Key flags / actions | Default model & behavior |
 |---|---|---|
 | `generate [prompt]` | `-m`, `-i`, `--stdin`, `--system`, `--previous-interaction-id`, `--stream=false`, `--body` | `gemini-4-hydrogen`; streams text deltas to stdout |
-| `image [prompt]` | `-m`, `-i`, `--aspect-ratio`, `--image-size` (512..4K), `--previous-interaction-id`, `--out`, `--body` | `gemini-nano-banana-2.1`; writes image, prints path |
+| `image [prompt]` | `-m`, `-i`, `--aspect-ratio`, `--image-size` (512..4K; `8K` via `--body` on `v1beta`), `--previous-interaction-id`, `--out`, `--body` | pass `-m gemini-nano-banana-3` (preset defaults to `gemini-nano-banana-2.1`); writes image, prints path |
 | `tts [text]` | `-m`, `-f`, `--stdin`, `-v`/`--voice` (default Kore), `--multi-speaker`, `--language`, `--out` | `gemini-3.8-flash-tts`; writes 24 kHz WAV, prints path (unstored) |
 | `music [prompt]` | `-m`, `-f`, `--stdin`, `--out`, `--body` | `lyria-3.5`; writes audio track, prints path |
 | `video [prompt]` | `-m`, `-i`, `--aspect-ratio`, `--resolution` (360p..4k), `--previous-interaction-id`, `--async`, `--resume`, `--out`, `--body` | pass `-m gemini-omni-1.2-flash` (`≤ v0.4.5` preset defaults to `gemini-omni-1.1-flash`); polls until done, writes MP4, prints path (`upscale` via `--body`) |
@@ -47,7 +47,7 @@ Run `gemini-api --help` to list commands, or `<subcommand> --help` for flags and
 | `models` | (bare), `list [--all]`, `get <id>` | Bare `models` prints an offline catalog; `list` and `get` query the live API |
 | `environments` | `create`, `list`, `get`, `delete`, `files` (`list`, `upload`, `download`), `connect`, `poll`, `serve` | Remote sandboxes and workspace snapshots (`credentials`, `webhooks`, `triggers` for agent infra) |
 
-**Model selection:** use `gemini-4-hydrogen` (default), `gemini-4-neon` (frontier-level intelligence with fast end-to-end task completion), `gemini-4-carbon` (hardest reasoning and coding), or `gemini-3.5-flash-lite` (high throughput); for images, `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`, or `gemini-3-pro-image`; for video, `gemini-omni-1.2-flash`. Avoid deprecated `gemini-2.5-*`, `gemini-2.0-*`, and `gemini-1.5-*` models.
+**Model selection:** use `gemini-4-hydrogen` (default), `gemini-4-neon` (frontier-level intelligence with fast end-to-end task completion), `gemini-4-carbon` (hardest reasoning and coding), or `gemini-3.5-flash-lite` (high throughput); for images, `gemini-nano-banana-3` (default, paid tier), `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`, or `gemini-3-pro-image`; for video, `gemini-omni-1.2-flash`. Avoid deprecated `gemini-2.5-*`, `gemini-2.0-*`, and `gemini-1.5-*` models.
 
 ## Global flags
 
@@ -141,4 +141,4 @@ cat build.log | gemini-api generate "Extract unique compiler errors." --stdin --
 }'
 ```
 
-Full CLI reference: [aistudio.google.com/docs/cli.md](https://aistudio.google.com/docs/cli.md); docs index: [llms.txt](https://aistudio.google.com/docs/llms.txt).
+Full CLI reference: [aistudio.google.com/docs/cli.md](https://aistudio.google.com/docs/cli.md); docs index: [llms.txt](https://aistudio.google.com/llms.txt).
