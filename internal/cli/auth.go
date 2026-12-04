@@ -92,7 +92,7 @@ Sources are shown as:
   [unset]   - Not configured
 
 Credential values are masked for security.`,
-		Annotations: map[string]string{"speakeasy_settings_command": "true"},
+		Annotations: map[string]string{"speakeasy_settings_command": "true", "speakeasy_config_optional": "true"},
 		Args:        cobra.NoArgs,
 		RunE:        runWhoamiCmd,
 	})
@@ -103,7 +103,7 @@ Credential values are masked for security.`,
 		Long: `Clear all stored authentication credentials from both the OS keychain and config file.
 
 This removes all credentials previously set via auth login or configure.`,
-		Annotations: map[string]string{"speakeasy_settings_command": "true"},
+		Annotations: map[string]string{"speakeasy_settings_command": "true", "speakeasy_config_optional": "true"},
 		Args:        cobra.NoArgs,
 		RunE:        runAuthLogoutCmd,
 	})
@@ -158,7 +158,7 @@ func runAuthLoginCmd(cmd *cobra.Command, args []string) error {
 			Title("Authentication Method").
 			Description("Choose which credentials to configure")
 
-		if err := forms.New(forms.NewPage("", schemeSelect)).Accessible(accessible).IO(promptInput, cmd.OutOrStdout()).Run(); err != nil {
+		if err := forms.New(forms.NewPage("", schemeSelect)).Accessible(accessible).IO(promptInput, cmd.ErrOrStderr()).Run(); err != nil {
 			return fmt.Errorf("auth login: %w", err)
 		}
 
@@ -174,7 +174,7 @@ func runAuthLoginCmd(cmd *cobra.Command, args []string) error {
 					Placeholder(maskSecret(config.GetStoredSecret("api-key", cfg.Security.ApiKey))),
 			}
 
-			form := forms.New(forms.NewPage("", fields...)).Accessible(accessible).IO(promptInput, cmd.OutOrStdout())
+			form := forms.New(forms.NewPage("", fields...)).Accessible(accessible).IO(promptInput, cmd.ErrOrStderr())
 
 			if err := form.Run(); err != nil {
 				return fmt.Errorf("auth login: %w", err)
@@ -197,7 +197,7 @@ func runAuthLoginCmd(cmd *cobra.Command, args []string) error {
 					Placeholder(maskSecret(config.GetStoredSecret("access-token", cfg.Security.AccessToken))),
 			}
 
-			form := forms.New(forms.NewPage("", fields...)).Accessible(accessible).IO(promptInput, cmd.OutOrStdout())
+			form := forms.New(forms.NewPage("", fields...)).Accessible(accessible).IO(promptInput, cmd.ErrOrStderr())
 
 			if err := form.Run(); err != nil {
 				return fmt.Errorf("auth login: %w", err)
@@ -235,6 +235,9 @@ func runAuthLoginCmd(cmd *cobra.Command, args []string) error {
 func runAuthLogoutCmd(cmd *cobra.Command, args []string) error {
 	if dryRunLocalNoop(cmd, "auth logout removes local credentials only (no API request); nothing was changed.") {
 		return nil
+	}
+	if err := config.LoadError(); err != nil {
+		return fmt.Errorf("%w; fix or remove the file before logging out", err)
 	}
 	cfg := config.GetConfig()
 	if cfg == nil {
