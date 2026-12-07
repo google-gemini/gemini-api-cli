@@ -65,7 +65,7 @@ func InitIntentImage(parent *cobra.Command) error {
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("image-size", "", "", "Size of the output image (e.g. 512, 1K, 2K, 4K)")
+	cmd.Flags().StringP("image-size", "", "", "Size of the output image (e.g. 512, 1K, 2K, 4K, ...)")
 	flagutil.MarkRequestInput(cmd, "image-size")
 	_ = flagutil.AnnotatePromptFlag(cmd, "image-size", flagutil.PromptFlagSpec{
 		Required: false,
@@ -83,7 +83,7 @@ func InitIntentImage(parent *cobra.Command) error {
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("output-mime-type", "", "", "MIME type of the output image (e.g. image/jpeg)")
+	cmd.Flags().StringP("output-mime-type", "", "", "MIME type of the output image (e.g. image/jpeg, image/png)")
 	flagutil.MarkRequestInput(cmd, "output-mime-type")
 	_ = flagutil.AnnotatePromptFlag(cmd, "output-mime-type", flagutil.PromptFlagSpec{
 		Required: false,
