@@ -29,6 +29,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1280,6 +1282,7 @@ func TestEnvironmentFilesUploadProtocol(t *testing.T) {
 	}
 
 	var (
+		mu            sync.Mutex
 		startMethod   string
 		startPath     string
 		startQuery    string
@@ -1290,21 +1293,25 @@ func TestEnvironmentFilesUploadProtocol(t *testing.T) {
 	)
 
 	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/upload/v1beta/environments/env_abc123/files/app/bundle.tar.gz":
+			mu.Lock()
 			startMethod = r.Method
 			startPath = r.URL.Path
 			startQuery = r.URL.RawQuery
 			startHeaders = r.Header.Clone()
+			mu.Unlock()
 			w.Header().Set("X-Goog-Upload-Url", srv.URL+"/upload-session?upload_id=session_xyz")
 			w.Header().Set("X-Goog-Upload-Status", "active")
 			w.WriteHeader(http.StatusOK)
 		case "/upload-session":
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
 			chunkMethod = r.Method
 			chunkHeaders = r.Header.Clone()
-			body, _ := io.ReadAll(r.Body)
 			uploadedBytes = append(uploadedBytes, body...)
+			mu.Unlock()
 			w.Header().Set("X-Goog-Upload-Status", "final")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -1314,6 +1321,7 @@ func TestEnvironmentFilesUploadProtocol(t *testing.T) {
 			http.Error(w, "unexpected path", http.StatusNotFound)
 		}
 	}))
+	srv.Start()
 	defer srv.Close()
 
 	root, stdout, _ := newTestEnvironmentFilesRoot(srv.URL)
@@ -1328,6 +1336,9 @@ func TestEnvironmentFilesUploadProtocol(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute upload failed: %v", err)
 	}
+
+	mu.Lock()
+	defer mu.Unlock()
 
 	if startMethod != http.MethodPut {
 		t.Errorf("start method = %q, want PUT", startMethod)
@@ -1377,9 +1388,9 @@ func TestEnvironmentFilesUploadDefaultsAndDryRun(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var requests int
+	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
@@ -1398,8 +1409,8 @@ func TestEnvironmentFilesUploadDefaultsAndDryRun(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute dry-run failed: %v", err)
 	}
-	if requests != 0 {
-		t.Errorf("dry-run made %d server requests, want 0", requests)
+	if got := requests.Load(); got != 0 {
+		t.Errorf("dry-run made %d server requests, want 0", got)
 	}
 	dec := json.NewDecoder(stdout)
 	var previews []map[string]any
@@ -1432,6 +1443,7 @@ func TestEnvironmentFilesUploadDefaultsAndDryRun(t *testing.T) {
 
 func TestEnvironmentFilesDownload(t *testing.T) {
 	binaryContent := []byte{0x00, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff}
+	var mu sync.Mutex
 	var gotQuery string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1439,7 +1451,9 @@ func TestEnvironmentFilesDownload(t *testing.T) {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		mu.Lock()
 		gotQuery = r.URL.RawQuery
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(binaryContent)
@@ -1466,8 +1480,11 @@ func TestEnvironmentFilesDownload(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute download default failed: %v", err)
 	}
-	if gotQuery != "alt=media" {
-		t.Errorf("query = %q, want alt=media", gotQuery)
+	mu.Lock()
+	query := gotQuery
+	mu.Unlock()
+	if query != "alt=media" {
+		t.Errorf("query = %q, want alt=media", query)
 	}
 	wantDefaultOut := filepath.Join(workDir, "logo.png")
 	if got := stdout.String(); got != wantDefaultOut+"\n" {
@@ -1735,10 +1752,10 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	}
 	wantB64 := base64.StdEncoding.EncodeToString(imgBytes)
 
-	var filesGetCalls int
+	var filesGetCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1beta/files/abc123" {
-			filesGetCalls++
+			filesGetCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"name":"files/abc123","uri":"` + "https://generativelanguage.googleapis.com/v1beta/files/abc123" + `","mimeType":"image/jpeg","state":"ACTIVE"}`))
@@ -1843,7 +1860,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("video -b with short files/<id> resolves URI and mime_type via FilesGet", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1851,8 +1868,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 1 {
-			t.Errorf("filesGetCalls = %d, want 1", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 1 {
+			t.Errorf("filesGetCalls = %d, want 1", got)
 		}
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(gotBody), &parsed); err != nil {
@@ -1869,7 +1886,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("video -b with full Files API URI missing mime_type populates mime_type via FilesGet", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1877,8 +1894,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 1 {
-			t.Errorf("filesGetCalls = %d, want 1", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 1 {
+			t.Errorf("filesGetCalls = %d, want 1", got)
 		}
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(gotBody), &parsed); err != nil {
@@ -1892,7 +1909,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("generate -b with short files/<id> missing mime_type under --dry-run previews FilesGet and sets document placeholder without live call", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1900,8 +1917,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 0 {
-			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 0 {
+			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", got)
 		}
 		stderr := root.ErrOrStderr().(*bytes.Buffer).String()
 		if !strings.Contains(stderr, "GET "+srv.URL+"/v1beta/files/abc123") {
@@ -1925,7 +1942,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("generate -b with short files/<id> and supplied type missing mime_type under --dry-run previews FilesGet and preserves caller type", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1933,8 +1950,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 0 {
-			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 0 {
+			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", got)
 		}
 		stderr := root.ErrOrStderr().(*bytes.Buffer).String()
 		if !strings.Contains(stderr, "GET "+srv.URL+"/v1beta/files/abc123") {
@@ -1958,7 +1975,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("generate -b with short files/<id> and supplied mime_type under --dry-run expands URI without FilesGet preview", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1966,8 +1983,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 0 {
-			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 0 {
+			t.Errorf("filesGetCalls = %d, want 0 under --dry-run", got)
 		}
 		stderr := root.ErrOrStderr().(*bytes.Buffer).String()
 		if strings.Contains(stderr, "/v1beta/files/abc123") {
@@ -1985,7 +2002,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("agent run -i files/<id> with prompt resolves remote file and appends text block", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -1993,8 +2010,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 1 {
-			t.Errorf("filesGetCalls = %d, want 1", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 1 {
+			t.Errorf("filesGetCalls = %d, want 1", got)
 		}
 		if len(gotArgs) != 0 {
 			t.Errorf("gotArgs = %v, want empty (folded into body)", gotArgs)
@@ -2018,7 +2035,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("invalid files/<id> in -b fails with ExitUsage and zero network requests", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -2031,13 +2048,13 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if got := clierrors.ExitCode(err); got != clierrors.ExitUsage {
 			t.Errorf("ExitCode = %d, want %d (ExitUsage)", got, clierrors.ExitUsage)
 		}
-		if filesGetCalls != 0 {
-			t.Errorf("filesGetCalls = %d, want 0", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 0 {
+			t.Errorf("filesGetCalls = %d, want 0", got)
 		}
 	})
 
 	t.Run("full Files API URI in -i resolves via FilesGet and rejects invalid file IDs", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -2045,8 +2062,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute failed: %v", err)
 		}
-		if filesGetCalls != 1 {
-			t.Errorf("filesGetCalls = %d, want 1", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 1 {
+			t.Errorf("filesGetCalls = %d, want 1", got)
 		}
 
 		rootBad := newTestTree(&gotBody, &gotArgs)
@@ -2082,7 +2099,7 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 	})
 
 	t.Run("custom --server-url full Files API URI and dry-run expansion", func(t *testing.T) {
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		var gotBody string
 		var gotArgs []string
 		root := newTestTree(&gotBody, &gotArgs)
@@ -2090,8 +2107,8 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute custom server-url -i failed: %v", err)
 		}
-		if filesGetCalls != 1 {
-			t.Errorf("filesGetCalls = %d, want 1", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 1 {
+			t.Errorf("filesGetCalls = %d, want 1", got)
 		}
 
 		rootDry := newTestTree(&gotBody, &gotArgs)
@@ -2103,14 +2120,14 @@ func TestAttachInteractionInputsAndNormalizeFilesURIs(t *testing.T) {
 			t.Errorf("dry-run body = %s, want canonical Files API expansion independent of --server-url", gotBody)
 		}
 
-		filesGetCalls = 0
+		filesGetCalls.Store(0)
 		rootMime := newTestTree(&gotBody, &gotArgs)
 		rootMime.SetArgs([]string{"--server-url", srv.URL, "generate", "-b", `{"input":[{"type":"image","uri":"` + srv.URL + `/v1beta/files/abc123","mime_type":"image/png"},{"type":"text","text":"describe"}]}`})
 		if err := rootMime.Execute(); err != nil {
 			t.Fatalf("Execute custom server-url full URI with mime_type failed: %v", err)
 		}
-		if filesGetCalls != 0 {
-			t.Errorf("filesGetCalls = %d, want 0 when mime_type is set", filesGetCalls)
+		if got := filesGetCalls.Load(); got != 0 {
+			t.Errorf("filesGetCalls = %d, want 0 when mime_type is set", got)
 		}
 		if !strings.Contains(gotBody, `"uri":"https://generativelanguage.googleapis.com/v1beta/files/abc123"`) || strings.Contains(gotBody, srv.URL) {
 			t.Errorf("body = %s, want --server-url Files URI rewritten to the canonical Files API URI", gotBody)
@@ -2876,6 +2893,7 @@ func TestTTSVoicePrompt(t *testing.T) {
 	pcmB64 := base64.StdEncoding.EncodeToString(pcmSamples)
 
 	var (
+		mu                  sync.Mutex
 		lastVoiceBody       map[string]any
 		lastInteractionBody map[string]any
 		deletedVoiceID      string
@@ -2889,23 +2907,38 @@ func TestTTSVoicePrompt(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1beta/voices":
 			raw, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(raw, &lastVoiceBody)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			lastVoiceBody = body
+			keyOnly := returnKeyOnly
+			mu.Unlock()
 			idField := `"id":"voice_custom1"`
-			if returnKeyOnly {
+			if keyOnly {
 				idField = `"key":"voicekey_custom1"`
 			}
 			_, _ = w.Write([]byte(`{` + idField + `,"type":"prompted"}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1beta/voices/voice_custom1":
-			if failDelete {
+			mu.Lock()
+			shouldFail := failDelete
+			if !shouldFail {
+				deletedVoiceID = "voice_custom1"
+			}
+			mu.Unlock()
+			if shouldFail {
 				http.Error(w, `{"error":{"message":"delete failed"}}`, http.StatusInternalServerError)
 				return
 			}
-			deletedVoiceID = "voice_custom1"
 			_, _ = w.Write([]byte(`{}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1beta/interactions":
 			raw, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(raw, &lastInteractionBody)
-			if failInteraction {
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			lastInteractionBody = body
+			shouldFail := failInteraction
+			mu.Unlock()
+			if shouldFail {
 				http.Error(w, `{"error":{"message":"synthesis failed"}}`, http.StatusInternalServerError)
 				return
 			}
@@ -2955,7 +2988,9 @@ func TestTTSVoicePrompt(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			mu.Lock()
 			lastVoiceBody = nil
+			mu.Unlock()
 			root, _, _ := newRoot(tc.args...)
 			rawErr := root.Execute()
 			if rawErr == nil || !strings.Contains(rawErr.Error(), tc.wantErr) {
@@ -2964,24 +2999,33 @@ func TestTTSVoicePrompt(t *testing.T) {
 			if got := clierrors.ExitCode(output.CLIError(root, rawErr)); got != clierrors.ExitUsage {
 				t.Errorf("ExitCode = %d, want %d (ExitUsage)", got, clierrors.ExitUsage)
 			}
-			if lastVoiceBody != nil {
-				t.Errorf("expected no CreateVoice network call on validation error, got %+v", lastVoiceBody)
+			mu.Lock()
+			gotVoiceBody := lastVoiceBody
+			mu.Unlock()
+			if gotVoiceBody != nil {
+				t.Errorf("expected no CreateVoice network call on validation error, got %+v", gotVoiceBody)
 			}
 		})
 	}
 
 	t.Run("tts --voice-prompt trims prompt and style and synthesizes WAV", func(t *testing.T) {
 		outWav := filepath.Join(t.TempDir(), "out.wav")
+		mu.Lock()
 		lastVoiceBody = nil
 		lastInteractionBody = nil
+		mu.Unlock()
 		root, stdout, _ := newRoot("tts", "Hello world.", "--voice-prompt", "  A warm British voice  ", "--language", "en-GB", "--style", "  cheerfully  ", "--out", outWav)
 		if err := root.Execute(); err != nil {
 			t.Fatalf("Execute tts --voice-prompt: %v", err)
 		}
-		if lastVoiceBody["store"] != true {
-			t.Errorf("store = %v, want true", lastVoiceBody["store"])
+		mu.Lock()
+		gotVoiceBody := lastVoiceBody
+		gotInteractionBody := lastInteractionBody
+		mu.Unlock()
+		if gotVoiceBody["store"] != true {
+			t.Errorf("store = %v, want true", gotVoiceBody["store"])
 		}
-		voiceObj, _ := lastVoiceBody["voice"].(map[string]any)
+		voiceObj, _ := gotVoiceBody["voice"].(map[string]any)
 		if _, hasModel := voiceObj["model"]; hasModel {
 			t.Errorf("voice.model = %v, want omitted so server selects default voice design model", voiceObj["model"])
 		}
@@ -2992,12 +3036,12 @@ func TestTTSVoicePrompt(t *testing.T) {
 		if got := voiceObj["language_code"]; got != "en-GB" {
 			t.Errorf("voice.language_code = %q, want en-GB", got)
 		}
-		genCfg, _ := lastInteractionBody["generation_config"].(map[string]any)
+		genCfg, _ := gotInteractionBody["generation_config"].(map[string]any)
 		speechArr, _ := genCfg["speech_config"].([]any)
 		if len(speechArr) != 1 || speechArr[0].(map[string]any)["voice"] != "voice_custom1" {
 			t.Errorf("speech_config = %+v, want voice_custom1", genCfg["speech_config"])
 		}
-		steps, _ := lastInteractionBody["input"].([]any)
+		steps, _ := gotInteractionBody["input"].([]any)
 		if len(steps) != 1 {
 			t.Fatalf("input steps = %+v, want 1 user_input step", steps)
 		}
@@ -3019,27 +3063,38 @@ func TestTTSVoicePrompt(t *testing.T) {
 	})
 
 	t.Run("tts --voice-prompt deletes created voice on synthesis failure", func(t *testing.T) {
+		mu.Lock()
 		failInteraction = true
 		deletedVoiceID = ""
+		mu.Unlock()
 		defer func() {
+			mu.Lock()
 			failInteraction = false
+			mu.Unlock()
 		}()
 		rootFail, _, _ := newRoot("tts", "Hello world.", "--voice-prompt", "Warm voice", "--out", filepath.Join(t.TempDir(), "fail.wav"))
 		if err := rootFail.Execute(); err == nil {
 			t.Fatal("expected tts --voice-prompt to fail when interaction returns 500")
 		}
-		if deletedVoiceID != "voice_custom1" {
-			t.Errorf("deletedVoiceID after failed tts synthesis = %q, want voice_custom1", deletedVoiceID)
+		mu.Lock()
+		gotDeleted := deletedVoiceID
+		mu.Unlock()
+		if gotDeleted != "voice_custom1" {
+			t.Errorf("deletedVoiceID after failed tts synthesis = %q, want voice_custom1", gotDeleted)
 		}
 	})
 
 	t.Run("tts --voice-prompt warns when cleanup delete fails", func(t *testing.T) {
+		mu.Lock()
 		failInteraction = true
 		failDelete = true
 		deletedVoiceID = ""
+		mu.Unlock()
 		defer func() {
+			mu.Lock()
 			failInteraction = false
 			failDelete = false
+			mu.Unlock()
 		}()
 		rootFail, _, stderr := newRoot("tts", "Hello world.", "--voice-prompt", "Warm voice", "--out", filepath.Join(t.TempDir(), "fail2.wav"))
 		if err := rootFail.Execute(); err == nil {
@@ -3051,18 +3106,25 @@ func TestTTSVoicePrompt(t *testing.T) {
 	})
 
 	t.Run("tts --voice-prompt rejects response without voice id", func(t *testing.T) {
+		mu.Lock()
 		returnKeyOnly = true
 		deletedVoiceID = ""
+		mu.Unlock()
 		defer func() {
+			mu.Lock()
 			returnKeyOnly = false
+			mu.Unlock()
 		}()
 		rootKey, _, _ := newRoot("tts", "Hello world.", "--voice-prompt", "Warm voice", "--out", filepath.Join(t.TempDir(), "key.wav"))
 		err := rootKey.Execute()
 		if err == nil || !strings.Contains(err.Error(), "did not include a voice id") {
 			t.Fatalf("Execute err = %v, want 'did not include a voice id'", err)
 		}
-		if deletedVoiceID != "" {
-			t.Errorf("deletedVoiceID = %q, want empty when no id was returned", deletedVoiceID)
+		mu.Lock()
+		gotDeleted := deletedVoiceID
+		mu.Unlock()
+		if gotDeleted != "" {
+			t.Errorf("deletedVoiceID = %q, want empty when no id was returned", gotDeleted)
 		}
 	})
 }

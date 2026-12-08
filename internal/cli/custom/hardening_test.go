@@ -25,6 +25,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,10 +216,13 @@ func TestStreamUploadSendsTheDeclaredSize(t *testing.T) {
 	}
 
 	// Reader has more bytes than size; streamUpload must read exactly size bytes.
+	var mu sync.Mutex
 	var received []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		chunk, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		received = append(received, chunk...)
+		mu.Unlock()
 		w.Header().Set("X-Goog-Upload-Status", "final")
 	}))
 	defer srv.Close()
@@ -225,8 +230,11 @@ func TestStreamUploadSendsTheDeclaredSize(t *testing.T) {
 	if _, err := transport.streamUpload(t.Context(), srv.URL+"/upload", strings.NewReader("0123456789EXTRA"), "data.bin", 10); err != nil {
 		t.Fatalf("streamUpload exact boundary failed: %v", err)
 	}
-	if string(received) != "0123456789" {
-		t.Errorf("received = %q, want \"0123456789\"", string(received))
+	mu.Lock()
+	gotReceived := string(received)
+	mu.Unlock()
+	if gotReceived != "0123456789" {
+		t.Errorf("received = %q, want \"0123456789\"", gotReceived)
 	}
 }
 
@@ -275,9 +283,9 @@ func TestWaitActiveCancellationAndDeadline(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
-		polls := 0
+		var polls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			polls++
+			polls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"name":"files/xyz789","mimeType":"video/mp4","state":"PROCESSING"}`)
 			go func() {
@@ -299,15 +307,15 @@ func TestWaitActiveCancellationAndDeadline(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("error = %v, want context.Canceled", err)
 		}
-		if polls != 1 {
-			t.Errorf("polls = %d, want 1", polls)
+		if got := polls.Load(); got != 1 {
+			t.Errorf("polls = %d, want 1", got)
 		}
 	})
 
 	t.Run("non-positive wait-timeout fails immediately with wait-timeout message and zero polls", func(t *testing.T) {
-		polls := 0
+		var polls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			polls++
+			polls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"name":"files/xyz789","mimeType":"video/mp4","state":"ACTIVE"}`)
 		}))
@@ -325,8 +333,8 @@ func TestWaitActiveCancellationAndDeadline(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "files/xyz789 did not become ACTIVE within 0s") {
 			t.Errorf("error = %v, want wait-timeout message", err)
 		}
-		if polls != 0 {
-			t.Errorf("polls = %d, want 0", polls)
+		if got := polls.Load(); got != 0 {
+			t.Errorf("polls = %d, want 0", got)
 		}
 	})
 
@@ -351,11 +359,10 @@ func TestWaitActiveCancellationAndDeadline(t *testing.T) {
 	})
 
 	t.Run("processing then active before deadline succeeds", func(t *testing.T) {
-		polls := 0
+		var polls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			polls++
 			w.Header().Set("Content-Type", "application/json")
-			if polls == 1 {
+			if polls.Add(1) == 1 {
 				fmt.Fprint(w, `{"name":"files/xyz789","mimeType":"video/mp4","state":"PROCESSING"}`)
 				return
 			}

@@ -29,6 +29,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,6 +41,32 @@ import (
 const sampleNoulResponse = `{"answers":{"q":{"type":"noul","noul":0.96,"confidence":0.96}},"usage":{"total_input_tokens":268,"input_tokens_by_modality":[{"modality":"image","tokens":258},{"modality":"text","tokens":10}],"total_output_tokens":0,"total_tokens":268}}`
 
 const sampleChoiceScoreResponse = `{"answers":{"route":{"type":"choice","choice":"technical","confidence":0.91,"probabilities":{"billing":0.03,"technical":0.91,"other":0.06}},"urgency":{"type":"score","score":1.85,"confidence":0.88,"probabilities":{"0":0.03,"1":0.09,"2":0.88},"legend":{"0":"Can wait","1":"Needs a reply today","2":"Service is down"}}},"usage":{"total_input_tokens":324,"input_tokens_by_modality":[{"modality":"text","tokens":324}],"total_output_tokens":0,"total_tokens":324}}`
+
+type capturedJSON struct {
+	mu   sync.Mutex
+	body map[string]any
+}
+
+func (c *capturedJSON) setFromRequest(r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var body map[string]any
+	_ = json.Unmarshal(raw, &body)
+	c.mu.Lock()
+	c.body = body
+	c.mu.Unlock()
+}
+
+func (c *capturedJSON) get() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.body
+}
+
+func (c *capturedJSON) reset() {
+	c.mu.Lock()
+	c.body = nil
+	c.mu.Unlock()
+}
 
 func decideArgs(serverURL string, extra ...string) []string {
 	args := []string{
@@ -204,10 +231,9 @@ func TestDecideYesNoLocalImageDryRun(t *testing.T) {
 
 // Check 3: Piped text with --stdin is sent as input, not parsed as JSON body.
 func TestDecideStdinTextInput(t *testing.T) {
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &gotBody)
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -220,7 +246,7 @@ func TestDecideStdinTextInput(t *testing.T) {
 	if res.err != nil {
 		t.Fatalf("decide --stdin failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	inputList := gotBody["input"].([]any)
+	inputList := gotBody.get()["input"].([]any)
 	if len(inputList) != 1 {
 		t.Fatalf("input len = %d, want 1", len(inputList))
 	}
@@ -240,10 +266,9 @@ func TestDecideStdinTextInput(t *testing.T) {
 
 // Check 4: Questions file (-i plus body with only questions).
 func TestDecideQuestionsFileAndJQ(t *testing.T) {
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &gotBody)
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleChoiceScoreResponse)
 	}))
@@ -286,14 +311,15 @@ func TestDecideQuestionsFileAndJQ(t *testing.T) {
 	if strings.TrimSpace(res.stdout) != "technical" {
 		t.Errorf("jq output = %q, want \"technical\"", res.stdout)
 	}
-	if gotBody["model"] != "gemini-decision-1" {
-		t.Errorf("model = %#v, want gemini-decision-1", gotBody["model"])
+	body := gotBody.get()
+	if body["model"] != "gemini-decision-1" {
+		t.Errorf("model = %#v, want gemini-decision-1", body["model"])
 	}
-	inputList := gotBody["input"].([]any)
+	inputList := body["input"].([]any)
 	if len(inputList) != 1 || inputList[0].(map[string]any)["text"] != "API returns 500 on every call\n" {
 		t.Errorf("input = %#v", inputList)
 	}
-	questions := gotBody["questions"].(map[string]any)
+	questions := body["questions"].(map[string]any)
 	if _, ok := questions["route"]; !ok {
 		t.Errorf("missing route question: %#v", questions)
 	}
@@ -340,10 +366,9 @@ func TestDecideBodyInputShapesMergeFlat(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var gotBody map[string]any
+			var gotBody capturedJSON
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, _ := io.ReadAll(r.Body)
-				_ = json.Unmarshal(raw, &gotBody)
+				gotBody.setFromRequest(r)
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprint(w, sampleNoulResponse)
 			}))
@@ -361,9 +386,10 @@ func TestDecideBodyInputShapesMergeFlat(t *testing.T) {
 			if res.err != nil {
 				t.Fatalf("decide failed: %v\nstderr: %s", res.err, res.stderr)
 			}
-			inputList, ok := gotBody["input"].([]any)
+			body := gotBody.get()
+			inputList, ok := body["input"].([]any)
 			if !ok {
-				t.Fatalf("merged input is not a flat list: %#v", gotBody["input"])
+				t.Fatalf("merged input is not a flat list: %#v", body["input"])
 			}
 			if len(inputList) != 1+len(tc.wantTail) {
 				t.Fatalf("merged input len = %d, want %d: %#v", len(inputList), 1+len(tc.wantTail), inputList)
@@ -579,7 +605,7 @@ func TestDecideLocalValidationErrors(t *testing.T) {
 // Check 9: Uploaded file lookup (live sends full URI + MIME; dry-run makes 0 lookups).
 func TestDecideUploadedFileLookupAndDryRun(t *testing.T) {
 	var fileGets atomic.Int32
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -596,8 +622,7 @@ func TestDecideUploadedFileLookupAndDryRun(t *testing.T) {
 			fileGets.Add(1)
 			fmt.Fprint(w, `{"name":"files/bad","uri":"https://generativelanguage.googleapis.com/v1beta/files/bad","mimeType":"video/mp4","state":"FAILED"}`)
 		case "/v1beta/decisions":
-			raw, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(raw, &gotBody)
+			gotBody.setFromRequest(r)
 			fmt.Fprint(w, sampleNoulResponse)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -616,20 +641,20 @@ func TestDecideUploadedFileLookupAndDryRun(t *testing.T) {
 	if fileGets.Load() != 1 {
 		t.Fatalf("files.get calls = %d, want 1", fileGets.Load())
 	}
-	blk := gotBody["input"].([]any)[0].(map[string]any)
+	blk := gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["type"] != "video" || blk["mime_type"] != "video/mp4" || blk["uri"] != "https://generativelanguage.googleapis.com/v1beta/files/abc123" {
 		t.Errorf("resolved uploaded file block = %#v", blk)
 	}
 
 	// Short files/ID written inside --body input is expanded the same way.
-	gotBody = nil
+	gotBody.reset()
 	bodyRes := runCLI(t, t.TempDir(), nil, decideArgs(server.URL, "--no-retries",
 		"decide", "--body", `{"input":[{"type":"video","uri":"files/abc123"}],"questions":{"q":{"type":"noul","instructions":"Car?"}}}`,
 	)...)
 	if bodyRes.err != nil {
 		t.Fatalf("body files/ID expansion failed: %v\nstderr: %s", bodyRes.err, bodyRes.stderr)
 	}
-	blk = gotBody["input"].([]any)[0].(map[string]any)
+	blk = gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["uri"] != "https://generativelanguage.googleapis.com/v1beta/files/abc123" || blk["mime_type"] != "video/mp4" {
 		t.Errorf("expanded body block = %#v", blk)
 	}
@@ -719,11 +744,10 @@ func TestDecideUploadedFileLookupAndDryRun(t *testing.T) {
 // Check 10: Web links (https PDF + signed URL, missing ext, text link, http, YouTube, gs://).
 func TestDecideWebLinks(t *testing.T) {
 	var hits atomic.Int32
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &gotBody)
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -737,21 +761,21 @@ func TestDecideWebLinks(t *testing.T) {
 	if okRes.err != nil {
 		t.Fatalf("signed https PDF failed: %v\nstderr: %s", okRes.err, okRes.stderr)
 	}
-	blk := gotBody["input"].([]any)[0].(map[string]any)
+	blk := gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["type"] != "document" || blk["mime_type"] != "application/pdf" || blk["uri"] != signedPDF {
 		t.Errorf("PDF link block = %#v, want document/application/pdf with signed URI", blk)
 	}
 
 	// URL with no extension succeeds when --mime-type is supplied.
 	noExtURL := "https://cdn.example.com/download?id=42"
-	gotBody = nil
+	gotBody.reset()
 	overrideRes := runCLI(t, t.TempDir(), nil, decideArgs(server.URL, "--no-retries",
 		"decide", "-i", noExtURL, "--mime-type", "application/pdf", "Signed?",
 	)...)
 	if overrideRes.err != nil {
 		t.Fatalf("https link with --mime-type failed: %v\nstderr: %s", overrideRes.err, overrideRes.stderr)
 	}
-	blk = gotBody["input"].([]any)[0].(map[string]any)
+	blk = gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["type"] != "document" || blk["mime_type"] != "application/pdf" || blk["uri"] != noExtURL {
 		t.Errorf("override link block = %#v", blk)
 	}
@@ -794,10 +818,9 @@ func TestDecideWebLinks(t *testing.T) {
 
 // Check 11: Two local text files (including CSV): sent as text blocks, each ending with \n.
 func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &gotBody)
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -819,7 +842,7 @@ func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
 	if res.err != nil {
 		t.Fatalf("decide two text files failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	inputList := gotBody["input"].([]any)
+	inputList := gotBody.get()["input"].([]any)
 	if len(inputList) != 2 {
 		t.Fatalf("input len = %d, want 2", len(inputList))
 	}
@@ -838,7 +861,7 @@ func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
 	if err := os.WriteFile(withNewline, []byte("first line\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gotBody = nil
+	gotBody.reset()
 	orderRes := runCLIWithStdin(t, dir, nil, "piped stdin",
 		decideArgs(server.URL, "--no-retries",
 			"decide", "-i", withNewline, "-i", txtPath, "--stdin",
@@ -848,7 +871,7 @@ func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
 	if orderRes.err != nil {
 		t.Fatalf("full input ordering failed: %v\nstderr: %s", orderRes.err, orderRes.stderr)
 	}
-	ordered := gotBody["input"].([]any)
+	ordered := gotBody.get()["input"].([]any)
 	wantTexts := []string{"first line\n", "customer=acme\n", "piped stdin\n", "body tail"}
 	if len(ordered) != len(wantTexts) {
 		t.Fatalf("ordered input len = %d, want %d: %#v", len(ordered), len(wantTexts), ordered)
@@ -866,14 +889,14 @@ func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
 	if err := os.WriteFile(imgPath, imgBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gotBody = nil
+	gotBody.reset()
 	imgRes := runCLI(t, dir, nil, decideArgs(server.URL, "--no-retries",
 		"decide", "-i", imgPath, "Is this PNG?",
 	)...)
 	if imgRes.err != nil {
 		t.Fatalf("live local image failed: %v\nstderr: %s", imgRes.err, imgRes.stderr)
 	}
-	imgBlk := gotBody["input"].([]any)[0].(map[string]any)
+	imgBlk := gotBody.get()["input"].([]any)[0].(map[string]any)
 	if imgBlk["type"] != "image" || imgBlk["mime_type"] != "image/png" || imgBlk["data"] != base64.StdEncoding.EncodeToString(imgBytes) {
 		t.Errorf("live local image block = %#v", imgBlk)
 	}
@@ -892,14 +915,14 @@ func TestDecideTwoTextFilesTrailingNewlines(t *testing.T) {
 		{"video/quicktime", "video", "video/mov"},
 		{"application/pdf; charset=binary", "document", "application/pdf"},
 	} {
-		gotBody = nil
+		gotBody.reset()
 		ovRes := runCLI(t, dir, nil, decideArgs(server.URL, "--no-retries",
 			"decide", "-i", binPath, "--mime-type", tc.override, "Matches?",
 		)...)
 		if ovRes.err != nil {
 			t.Fatalf("--mime-type %q failed: %v\nstderr: %s", tc.override, ovRes.err, ovRes.stderr)
 		}
-		ovBlk := gotBody["input"].([]any)[0].(map[string]any)
+		ovBlk := gotBody.get()["input"].([]any)[0].(map[string]any)
 		if ovBlk["type"] != tc.wantType || ovBlk["mime_type"] != tc.wantMIME {
 			t.Errorf("--mime-type %q block = %#v, want type=%q mime_type=%q", tc.override, ovBlk, tc.wantType, tc.wantMIME)
 		}
@@ -1690,11 +1713,9 @@ func TestDecideTimeoutAndRetryBudget(t *testing.T) {
 
 func TestDecideUnknownBodyKeysAndStrictPrevalidation(t *testing.T) {
 	var hits atomic.Int32
-	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &gotBody)
+		_, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -1824,7 +1845,7 @@ func TestDecideUnknownBodyKeysAndStrictPrevalidation(t *testing.T) {
 
 func TestDecideAudioL16AndStrictMimeType(t *testing.T) {
 	var hits atomic.Int32
-	var gotBody map[string]any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -1834,8 +1855,7 @@ func TestDecideAudioL16AndStrictMimeType(t *testing.T) {
 		case "/v1beta/files/l16norate":
 			fmt.Fprint(w, `{"name":"files/l16norate","uri":"https://generativelanguage.googleapis.com/v1beta/files/l16norate","mimeType":"audio/l16","state":"ACTIVE"}`)
 		case "/v1beta/decisions":
-			raw, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(raw, &gotBody)
+			gotBody.setFromRequest(r)
 			fmt.Fprint(w, sampleNoulResponse)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -1856,46 +1876,46 @@ func TestDecideAudioL16AndStrictMimeType(t *testing.T) {
 	if res.err != nil {
 		t.Fatalf("local audio/l16 failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	blk := gotBody["input"].([]any)[0].(map[string]any)
+	blk := gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["mime_type"] != "audio/l16" || blk["sample_rate"] != float64(16000) || blk["channels"] != float64(2) {
 		t.Errorf("local l16 block = %#v, want audio/l16 sample_rate=16000 channels=2", blk)
 	}
 
 	// Remote files/l16file preserves sample_rate and channels from files.get mimeType.
-	gotBody = nil
+	gotBody.reset()
 	res = runCLI(t, dir, nil, decideArgs(server.URL, "--no-retries",
 		"decide", "-i", "files/l16file", "Speech?",
 	)...)
 	if res.err != nil {
 		t.Fatalf("remote files/l16file failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	blk = gotBody["input"].([]any)[0].(map[string]any)
+	blk = gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["mime_type"] != "audio/l16" || blk["sample_rate"] != float64(24000) || blk["channels"] != float64(2) {
 		t.Errorf("remote l16 block = %#v, want audio/l16 sample_rate=24000 channels=2", blk)
 	}
 
 	// Body block with explicit sample_rate is NOT clobbered by files.get params.
-	gotBody = nil
+	gotBody.reset()
 	res = runCLI(t, dir, nil, decideArgs(server.URL, "--no-retries",
 		"decide", "--body", `{"input":[{"type":"audio","uri":"files/l16file","sample_rate":8000}],"questions":{"q":{"type":"noul","instructions":"Speech?"}}}`,
 	)...)
 	if res.err != nil {
 		t.Fatalf("body files/l16file with explicit sample_rate failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	blk = gotBody["input"].([]any)[0].(map[string]any)
+	blk = gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["sample_rate"] != float64(8000) || blk["channels"] != float64(2) {
 		t.Errorf("body explicit sample_rate clobbered: %#v", blk)
 	}
 
 	// Body block with mime_type="audio/l16;rate=16000" extracts sample_rate.
-	gotBody = nil
+	gotBody.reset()
 	res = runCLI(t, dir, nil, decideArgs(server.URL, "--no-retries",
 		"decide", "--body", `{"input":[{"type":"audio","uri":"files/l16file","mime_type":"audio/l16;rate=16000"}],"questions":{"q":{"type":"noul","instructions":"Speech?"}}}`,
 	)...)
 	if res.err != nil {
 		t.Fatalf("body l16 mime_type param failed: %v\nstderr: %s", res.err, res.stderr)
 	}
-	blk = gotBody["input"].([]any)[0].(map[string]any)
+	blk = gotBody.get()["input"].([]any)[0].(map[string]any)
 	if blk["mime_type"] != "audio/l16" || blk["sample_rate"] != float64(16000) {
 		t.Errorf("body l16 block = %#v, want audio/l16 sample_rate=16000", blk)
 	}
@@ -1982,12 +2002,9 @@ func TestDecideStdinDeferredOnInvalidArgs(t *testing.T) {
 
 func TestDecideSignedURLRedaction(t *testing.T) {
 	signedPDF := "https://alice:topsecretpw@cdn.example.com/report.pdf?sig=supersecrettoken123&page=2"
-	var wireURI string
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &body)
-		wireURI, _ = body["input"].([]any)[0].(map[string]any)["uri"].(string)
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -2037,6 +2054,7 @@ func TestDecideSignedURLRedaction(t *testing.T) {
 			t.Errorf("--debug stderr leaked %q:\n%s", secret, dbgRes.stderr)
 		}
 	}
+	wireURI, _ := gotBody.get()["input"].([]any)[0].(map[string]any)["uri"].(string)
 	if wireURI != signedPDF {
 		t.Errorf("wire URI = %q, want untouched %q", wireURI, signedPDF)
 	}
@@ -2044,13 +2062,10 @@ func TestDecideSignedURLRedaction(t *testing.T) {
 
 func TestDecideBodyModelNormalization(t *testing.T) {
 	var hits atomic.Int32
-	var gotModel any
+	var gotBody capturedJSON
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		var body map[string]any
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &body)
-		gotModel = body["model"]
+		gotBody.setFromRequest(r)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, sampleNoulResponse)
 	}))
@@ -2062,7 +2077,7 @@ func TestDecideBodyModelNormalization(t *testing.T) {
 	if okRes.err != nil {
 		t.Fatalf("body models/ prefix failed: %v\nstderr: %s", okRes.err, okRes.stderr)
 	}
-	if gotModel != "gemini-decision-1" {
+	if gotModel := gotBody.get()["model"]; gotModel != "gemini-decision-1" {
 		t.Errorf("wire model = %#v, want gemini-decision-1", gotModel)
 	}
 
