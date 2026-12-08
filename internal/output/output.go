@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,7 +132,32 @@ func resolveErrorOutputFormat(cmd *cobra.Command) string {
 	if format := preparsedRendering.outputFormat; format != "" {
 		return flagutil.ResolveOutputFormat(cmd, format, IsAgentMode())
 	}
-	return flagutil.ResolveOutputFormat(cmd, config.GetString("output-format"), IsAgentMode())
+	return flagutil.ResolveOutputFormat(cmd, configuredOutputFormat(), IsAgentMode())
+}
+
+// configuredOutputFormat returns the env or config output format, or "" when
+// it is not one of Formats.
+func configuredOutputFormat() string {
+	if format := config.GetString("output-format"); slices.Contains(Formats, format) {
+		return format
+	}
+	return ""
+}
+
+// ValidateConfiguredOutputFormat rejects an env or config output format that
+// is not one of Formats when --output-format does not override it.
+func ValidateConfiguredOutputFormat(cmd *cobra.Command) error {
+	if flagutil.FlagChanged(cmd, "output-format") {
+		return nil
+	}
+	format, source := config.GetEnvValue("output-format"), config.EnvVarName("output-format")
+	if format == "" {
+		format, source = config.GetConfigValue("output-format"), "output_format in "+config.GetConfigPath()
+	}
+	if format == "" || slices.Contains(Formats, format) {
+		return nil
+	}
+	return flagutil.WithCLIValidation(fmt.Errorf("invalid output format %q from %s; valid options: %s", format, source, strings.Join(Formats, ", ")))
 }
 
 // configuredTimeout returns the timeout setting: --timeout, then env/config.
@@ -440,7 +466,7 @@ func result(cmd *cobra.Command, res interface{}, allowArtifact bool) error {
 	if failure != nil && allowArtifact && activeArtifact(cmd) != nil {
 		return Error(cmd, failure)
 	}
-	if err := renderResult(cmd, res, allowArtifact); err != nil {
+	if err := renderResult(cmd, res, allowArtifact); err != nil && (failure == nil || jqHalt(err) == nil) {
 		return err
 	}
 	if failure != nil {
@@ -665,8 +691,7 @@ func renderUnclassifiedPrettyAPIError(cmd *cobra.Command, out io.Writer, err err
 	if wantsHeaders(cmd) {
 		headers := extractErrorResponseHeaders(err)
 		if len(headers) > 0 {
-			colorFlag, _ := flagutil.GetStringFlag(cmd, "color")
-			printResponseHeadersPretty(out, headers, ShouldColorize(colorFlag))
+			printResponseHeadersPretty(out, headers, stderrColorize(cmd))
 		}
 	}
 	if classification.RawBody != "" && classification.StatusCode != 0 {
@@ -702,7 +727,7 @@ func renderUnclassifiedStructuredAPIError(cmd *cobra.Command, out io.Writer, err
 				}
 				envelope = object
 			} else {
-				wrapped := map[string]interface{}{"error": err.Error(), "body": parsed}
+				wrapped := map[string]interface{}{"error": redactedErrorText(err, classification), "body": parsed}
 				if statusCode != 0 {
 					wrapped["status_code"] = statusCode
 				}
@@ -714,7 +739,7 @@ func renderUnclassifiedStructuredAPIError(cmd *cobra.Command, out io.Writer, err
 		}
 	}
 	if envelope == nil {
-		wrapped := map[string]interface{}{"error": err.Error()}
+		wrapped := map[string]interface{}{"error": redactedErrorText(err, classification)}
 		if statusCode != 0 {
 			wrapped["status_code"] = statusCode
 		}
@@ -745,18 +770,16 @@ func renderUnclassifiedStructuredAPIError(cmd *cobra.Command, out io.Writer, err
 	}
 	jsonData, marshalErr := json.MarshalIndent(envelope, "", "  ")
 	if marshalErr != nil {
-		jsonData, _ = json.MarshalIndent(map[string]interface{}{"error": err.Error(), "exit_code": ExitCodeFor(classification)}, "", "  ")
+		jsonData, _ = json.MarshalIndent(map[string]interface{}{"error": redactedErrorText(err, classification), "exit_code": ExitCodeFor(classification)}, "", "  ")
 	}
-	colorFlag, _ := flagutil.GetStringFlag(cmd, "color")
-	printScrubbedJSON(out, jsonData, ShouldColorize(colorFlag))
+	printScrubbedJSON(out, jsonData, stderrColorize(cmd))
 }
 
 func renderPrettyError(cmd *cobra.Command, out io.Writer, err error, classification Classification) {
 	if wantsHeaders(cmd) {
 		headers := extractErrorResponseHeaders(err)
 		if len(headers) > 0 {
-			colorFlag, _ := flagutil.GetStringFlag(cmd, "color")
-			printResponseHeadersPretty(out, headers, ShouldColorize(colorFlag))
+			printResponseHeadersPretty(out, headers, stderrColorize(cmd))
 		}
 	}
 	fmt.Fprintf(out, "Error (%s): %s\n", classification.Type, classification.Message)
@@ -790,15 +813,14 @@ func renderStructuredError(cmd *cobra.Command, out io.Writer, err error, classif
 	jsonData, marshalErr := json.MarshalIndent(envelope, "", "  ")
 	if marshalErr != nil {
 		jsonData, _ = json.MarshalIndent(map[string]interface{}{
-			"error":      err.Error(),
+			"error":      redactedErrorText(err, classification),
 			"error_type": string(classification.Type),
 			"exit_code":  ExitCodeFor(classification),
 			"message":    classification.Message,
 			"hints":      classification.Hints,
 		}, "", "  ")
 	}
-	colorFlag, _ := flagutil.GetStringFlag(cmd, "color")
-	printScrubbedJSON(out, jsonData, ShouldColorize(colorFlag))
+	printScrubbedJSON(out, jsonData, stderrColorize(cmd))
 }
 
 func classifiedErrorEnvelope(err error, classification Classification) map[string]interface{} {
@@ -809,7 +831,7 @@ func classifiedErrorEnvelope(err error, classification Classification) map[strin
 			envelope[key] = value
 		}
 	} else {
-		envelope = map[string]interface{}{"error": err.Error()}
+		envelope = map[string]interface{}{"error": redactedErrorText(err, classification)}
 		if classification.Body != nil {
 			envelope["body"] = classification.Body
 		} else if classification.RawBody != "" {
@@ -1219,19 +1241,12 @@ func extractResponseHeaders(res interface{}) http.Header {
 	return httpRes.Header
 }
 
-// extractErrorResponseHeaders extracts HTTP response headers from an SDK error.
-// Error types store *http.Response in a RawResponse field.
+// extractErrorResponseHeaders extracts HTTP response headers from an SDK error
+// or any error it wraps.
 func extractErrorResponseHeaders(err error) http.Header {
 	for current := err; current != nil; current = errors.Unwrap(current) {
-		v, ok := derefToStruct(reflect.ValueOf(current))
-		if !ok {
-			continue
-		}
-		rawResp := v.FieldByName("RawResponse")
-		if rawResp.IsValid() && rawResp.CanInterface() {
-			if r, ok := rawResp.Interface().(*http.Response); ok && r != nil {
-				return r.Header
-			}
+		if r := extractHTTPResponse(current); r != nil {
+			return r.Header
 		}
 	}
 	return nil
@@ -1395,19 +1410,25 @@ func applyJqToRawJSON(out io.Writer, rawBody []byte, jqExpr string, colorize, ra
 		return fmt.Errorf("failed to parse response JSON for jq: %w", err)
 	}
 	results, err := ApplyJqFilter(data, jqExpr)
-	if err != nil {
+	if err != nil && jqHalt(err) == nil {
 		return err
 	}
-	return outputJqResults(out, results, colorize, raw)
+	if outErr := outputJqResults(out, results, colorize, raw); outErr != nil {
+		return outErr
+	}
+	return err
 }
 
 // applyJqToTyped applies a jq expression to typed content (non-raw path).
 func applyJqToTyped(out io.Writer, content interface{}, jqExpr string, colorize, raw bool) error {
 	results, err := ApplyJqFilter(content, jqExpr)
-	if err != nil {
+	if err != nil && jqHalt(err) == nil {
 		return err
 	}
-	return outputJqResults(out, results, colorize, raw)
+	if outErr := outputJqResults(out, results, colorize, raw); outErr != nil {
+		return outErr
+	}
+	return err
 }
 
 // printTable renders content as an aligned table.
@@ -1418,9 +1439,13 @@ func printTable(out io.Writer, content any) error {
 	v := reflect.ValueOf(content)
 	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
 		if v.IsNil() {
-			return fmt.Errorf("nil value, nothing to display as table")
+			break
 		}
 		v = v.Elem()
+	}
+	if !v.IsValid() || ((v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) && v.IsNil()) {
+		_, err := fmt.Fprintln(out, "(empty)")
+		return err
 	}
 
 	switch v.Kind() {
@@ -1563,7 +1588,7 @@ func printTableSingle(out io.Writer, v reflect.Value) error {
 		}
 	}
 	if blocks == 0 {
-		return fmt.Errorf("no displayable fields found")
+		buf.WriteString("(empty)\n")
 	}
 	_, err := out.Write(buf.Bytes())
 	return err

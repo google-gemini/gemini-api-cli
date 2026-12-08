@@ -71,12 +71,45 @@ func RequestBody(ctx context.Context, contentType string, body []byte) []byte {
 	return operations[Operation(ctx)].request.redact(contentType, body)
 }
 
+// sseAndJSONOperations lists operations whose OpenAPI response mixes a JSON
+// schema with a sibling text/event-stream schema (which Speakeasy marks as a
+// sensitive root in g.roots). For JSON responses on these operations only,
+// redact against the non-sensitive JSON roots instead of masking the whole
+// JSON body; non-JSON (including text/event-stream) responses and all other
+// operations keep strict fail-closed behavior.
+var sseAndJSONOperations = map[string]bool{
+	"CreateInteraction":  true,
+	"getInteractionById": true,
+}
+
+func isJSONMediaType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	}
+	return mediaType == "" || mediaType == "application/json" || mediaType == "text/json" || strings.HasSuffix(mediaType, "+json")
+}
+
 // ResponseBody masks the sensitive values of a response body of the
 // operation carried by ctx, serialized as contentType, matching every
 // response schema of the operation. Bodies of other operations are returned
 // as is.
 func ResponseBody(ctx context.Context, contentType string, body []byte) []byte {
-	return operations[Operation(ctx)].response.redact(contentType, body)
+	op := Operation(ctx)
+	g := operations[op].response
+	if g != nil && sseAndJSONOperations[op] && isJSONMediaType(contentType) && g.sensitive(g.roots) {
+		var jsonRoots []int
+		for _, id := range g.roots {
+			if id > 0 && id < len(g.nodes) && !g.nodes[id].sensitive {
+				jsonRoots = append(jsonRoots, id)
+			}
+		}
+		if len(jsonRoots) > 0 {
+			filtered := graph{nodes: g.nodes, roots: jsonRoots}
+			return filtered.redact(contentType, body)
+		}
+	}
+	return g.redact(contentType, body)
 }
 
 // A graph describes where sensitive values sit in a body. Node 0 is a
