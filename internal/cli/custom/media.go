@@ -23,6 +23,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"mime"
 	"net/url"
 	"os"
@@ -57,13 +58,51 @@ const (
 	maxInlineBytes        = maxInlineRequestBytes - inlineRequestReserve
 )
 
+// encodedBase64Len computes the standard base64 encoded length in int64
+// without narrowing size to int (avoiding overflow on 32-bit builds).
+func encodedBase64Len(size int64) int64 {
+	if size <= 0 {
+		return 0
+	}
+	if size > (math.MaxInt64/4)*3-2 {
+		return math.MaxInt64
+	}
+	return ((size + 2) / 3) * 4
+}
+
 // inlineCost is what a local file of the given size adds to the request body:
 // text travels as is, everything else as base64 (4/3 of the raw size).
 func inlineCost(size int64, class contentClass) int64 {
 	if class == contentText {
 		return size
 	}
-	return int64(base64.StdEncoding.EncodedLen(int(size)))
+	return encodedBase64Len(size)
+}
+
+// readFileBounded reads path up to maxBytes, failing fast without buffering an
+// unbounded file in memory if it grew past the inline cap after stat.
+func readFileBounded(pathStr string, maxBytes int64, ref string) ([]byte, error) {
+	f, err := os.Open(pathStr)
+	if err != nil {
+		return nil, usageError(fmt.Sprintf("%s: cannot read file: %v", ref, err))
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, usageError(fmt.Sprintf("%s: cannot read file: %v", ref, err))
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, usageError(fmt.Sprintf("%s: file grew past the inline limit while the command ran", ref))
+	}
+	return raw, nil
+}
+
+// dryRunBytesPlaceholder formats the "<bytes:N>" preview marker and computes
+// the byte delta between the real JSON-encoded payload and the placeholder.
+func dryRunBytesPlaceholder(size, realPayloadJSONLen int64) (string, int64) {
+	placeholder := fmt.Sprintf("<bytes:%d>", size)
+	previewJSON, _ := json.Marshal(placeholder)
+	return placeholder, realPayloadJSONLen - int64(len(previewJSON))
 }
 
 // inlineLimitNote is the help sentence analyze and transcribe share.
@@ -229,9 +268,9 @@ func (m *mediaSource) block(cmd *cobra.Command) (interactions.Content, error) {
 		var size int64
 		if class == contentText {
 			var err error
-			raw, err = os.ReadFile(m.path)
+			raw, err = readFileBounded(m.path, maxInlineBytes, m.ref)
 			if err != nil {
-				return interactions.Content{}, usageError(fmt.Sprintf("%s: cannot read file: %v", m.ref, err))
+				return interactions.Content{}, err
 			}
 			size = int64(len(raw))
 		} else {
@@ -245,18 +284,18 @@ func (m *mediaSource) block(cmd *cobra.Command) (interactions.Content, error) {
 		if m.inlineBytes > maxInlineBytes {
 			return interactions.Content{}, usageError(fmt.Sprintf("%s: file grew past the inline limit while the command ran", m.ref))
 		}
-		realPayloadJSONLen := 2 + int64(base64.StdEncoding.EncodedLen(int(size)))
+		realPayloadJSONLen := 2 + encodedBase64Len(size)
 		if class == contentText {
 			realJSON, _ := json.Marshal(string(raw))
 			realPayloadJSONLen = int64(len(realJSON))
 		}
-		data = fmt.Appendf(nil, "<bytes:%d>", size)
-		previewJSON, _ := json.Marshal(string(data))
-		cmd.SetContext(hooks.WithDryRunBodyDelta(cmd.Context(), realPayloadJSONLen-int64(len(previewJSON))))
+		placeholder, delta := dryRunBytesPlaceholder(size, realPayloadJSONLen)
+		data = []byte(placeholder)
+		cmd.SetContext(hooks.WithDryRunBodyDelta(cmd.Context(), delta))
 	} else {
-		raw, err := os.ReadFile(m.path)
+		raw, err := readFileBounded(m.path, maxInlineBytes, m.ref)
 		if err != nil {
-			return interactions.Content{}, usageError(fmt.Sprintf("%s: cannot read file: %v", m.ref, err))
+			return interactions.Content{}, err
 		}
 		// The file may have grown since validation sized it.
 		m.inlineBytes = inlineCost(int64(len(raw)), class)
@@ -320,14 +359,15 @@ var (
 // isYouTubeURL reports whether the argument is one of the YouTube URL forms
 // the Interactions API accepts as a video content URI.
 func isYouTubeURL(arg string) bool {
-	if !strings.HasPrefix(arg, "http://") && !strings.HasPrefix(arg, "https://") {
+	lower := strings.ToLower(arg)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
 		return false
 	}
 	u, err := url.Parse(arg)
 	if err != nil {
 		return false
 	}
-	return youtubeHost.MatchString(strings.ToLower(u.Host))
+	return youtubeHost.MatchString(strings.ToLower(u.Hostname()))
 }
 
 // normalizeFileID accepts "files/<id>" or a bare id and returns both the
@@ -445,9 +485,9 @@ func checkLocalFile(path, mimeOverride, ref string, policy mediaPolicy) (int64, 
 // is read in full, since only its content tells text from mislabelled binary.
 func probeLocalFile(path, mimeType, ref string) error {
 	if class, _ := contentClassOf(mimeType); class == contentText {
-		data, err := os.ReadFile(path)
+		data, err := readFileBounded(path, maxInlineBytes, ref)
 		if err != nil {
-			return usageError(fmt.Sprintf("%s: cannot read file: %v", ref, err))
+			return err
 		}
 		if !utf8.Valid(data) {
 			return usageError(fmt.Sprintf("%s: detected as %s but the content is not UTF-8 text", ref, mimeType),
@@ -553,6 +593,49 @@ func resolveMediaSource(cmd *cobra.Command, s *sdk.GeminiAPI, arg, mimeOverride 
 	return &mediaSource{path: arg, ref: ref, label: abs, mimeType: mimeType}, nil
 }
 
+// checkRemoteFileActive verifies that a Files API metadata response carries a
+// file in the ACTIVE state, returning actionable runtime errors otherwise.
+func checkRemoteFileActive(file *genai.File, name, ref string) error {
+	if file == nil {
+		return runtimeError(fmt.Sprintf("%s: the Files API returned no metadata", ref))
+	}
+	state := genai.FileState("")
+	if file.State != nil {
+		state = *file.State
+	}
+	switch state {
+	case genai.FileStateActive:
+		return nil
+	case genai.FileStateProcessing:
+		return runtimeError(fmt.Sprintf("%s: %s is still processing", ref, name),
+			fmt.Sprintf("Wait for it to become ACTIVE: gemini-api files get %s", name))
+	case genai.FileStateFailed:
+		return runtimeError(fmt.Sprintf("%s: %s failed processing on the server", ref, name))
+	default:
+		if state == "" {
+			state = "unset"
+		}
+		return runtimeError(fmt.Sprintf("%s: %s is not ACTIVE (state: %s)", ref, name, state),
+			fmt.Sprintf("Check it: gemini-api files get %s", name))
+	}
+}
+
+// fetchRemoteFile calls files.get for id with standard CLI call options.
+func fetchRemoteFile(cmd *cobra.Command, s *sdk.GeminiAPI, id, ref string, reportFailure bool) (*operations.FilesGetResponse, error) {
+	opts, err := callOpts(cmd)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.Files.FilesGet(cmd.Context(), operations.FilesGetRequest{File: id}, opts...)
+	if err != nil {
+		if reportFailure {
+			progress(cmd, "%s: request failed", ref)
+		}
+		return nil, output.Error(cmd, err)
+	}
+	return res, nil
+}
+
 // resolveRemoteFile looks a Files API resource up so the request part carries
 // its URI and MIME type. Under --dry-run the lookup is previewed and a
 // placeholder URI is used so the main request can still be previewed.
@@ -565,44 +648,21 @@ func resolveRemoteFile(cmd *cobra.Command, s *sdk.GeminiAPI, name, id, mimeOverr
 	// The lookup honors --header and is previewed like every other call; its
 	// synthetic dry-run response carries no metadata, so the placeholder URI
 	// stands in.
-	opts, err := callOpts(cmd)
+	res, err := fetchRemoteFile(cmd, s, id, ref, true)
 	if err != nil {
 		return nil, err
-	}
-	res, err := s.Files.FilesGet(cmd.Context(), operations.FilesGetRequest{File: id}, opts...)
-	if err != nil {
-		progress(cmd, "%s: request failed", ref)
-		return nil, output.Error(cmd, err)
 	}
 	if isDryRun(cmd) {
 		progress(cmd, "[DRY-RUN] %s: the file's URI and MIME type come from the files.get response; the previewed block is a placeholder.", ref)
 	} else {
-		if res.File == nil {
-			return nil, runtimeError(fmt.Sprintf("%s: the Files API returned no metadata", ref))
+		if err := checkRemoteFileActive(res.File, name, ref); err != nil {
+			return nil, err
 		}
 		if res.File.URI != nil && *res.File.URI != "" {
 			fileURI = *res.File.URI
 		}
 		if mimeType == "" && res.File.MimeType != nil {
 			mimeType = canonicalRemoteMIME(*res.File.MimeType)
-		}
-		state := genai.FileState("")
-		if res.File.State != nil {
-			state = *res.File.State
-		}
-		switch state {
-		case genai.FileStateActive:
-		case genai.FileStateProcessing:
-			return nil, runtimeError(fmt.Sprintf("%s: %s is still processing", ref, name),
-				fmt.Sprintf("Wait for it to become ACTIVE: gemini-api files get %s", name))
-		case genai.FileStateFailed:
-			return nil, runtimeError(fmt.Sprintf("%s: %s failed processing on the server", ref, name))
-		default:
-			if state == "" {
-				state = "unset"
-			}
-			return nil, runtimeError(fmt.Sprintf("%s: %s is not ACTIVE (state: %s)", ref, name, state),
-				fmt.Sprintf("Check it: gemini-api files get %s", name))
 		}
 		if mimeType == "" && policy.classes != nil {
 			return nil, runtimeError(fmt.Sprintf("%s: the Files API reports no MIME type for %s, so it cannot be confirmed as %s", ref, name, policy.accepts),
@@ -1384,33 +1444,43 @@ func expandedFilesURI(cmd *cobra.Command, name string) string {
 	return base + "/" + ver + "/" + name
 }
 
+// parseFilesAPIRef checks whether rawURI is a short "files/<id>" (with optional
+// leading slash) or full Files API URL and validates its identifier shape.
+func parseFilesAPIRef(cmd *cobra.Command, rawURI string) (name, id string, rewrite, matched bool, err error) {
+	trimmed := strings.TrimSpace(rawURI)
+	switch {
+	case strings.HasPrefix(trimmed, "files/") || strings.HasPrefix(trimmed, "/files/"):
+		rewrite = true
+		matched = true
+		var valid bool
+		name, id, valid = normalizeFileID(strings.TrimPrefix(trimmed, "/"))
+		if !valid {
+			return "", "", false, true, usageError(fmt.Sprintf("invalid Files API reference %q; expected files/<id>", rawURI))
+		}
+	default:
+		fileRef, ok := extractFullFilesURI(cmd, trimmed)
+		if !ok {
+			return "", "", false, false, nil
+		}
+		rewrite = !fullFilesURIPattern.MatchString(trimmed)
+		matched = true
+		var valid bool
+		name, id, valid = normalizeFileID(fileRef)
+		if !valid {
+			return "", "", false, true, usageError(fmt.Sprintf("invalid Files API reference %q; expected files/<id>", rawURI))
+		}
+	}
+	return name, id, rewrite, matched, nil
+}
+
 func normalizeContentObjectURI(cmd *cobra.Command, s **sdk.GeminiAPI, obj map[string]any) error {
 	rawURI, ok := obj["uri"].(string)
 	if !ok || strings.TrimSpace(rawURI) == "" {
 		return nil
 	}
-	trimmed := strings.TrimSpace(rawURI)
-
-	var (
-		name    string
-		id      string
-		valid   bool
-		rewrite bool
-	)
-	if strings.HasPrefix(trimmed, "files/") || strings.HasPrefix(trimmed, "/files/") {
-		rewrite = true
-		name, id, valid = normalizeFileID(strings.TrimPrefix(trimmed, "/"))
-		if !valid {
-			return usageError(fmt.Sprintf("invalid Files API reference %q; expected files/<id>", rawURI))
-		}
-	} else if fileRef, matched := extractFullFilesURI(cmd, trimmed); matched {
-		rewrite = !fullFilesURIPattern.MatchString(trimmed)
-		name, id, valid = normalizeFileID(fileRef)
-		if !valid {
-			return usageError(fmt.Sprintf("invalid Files API reference %q; expected files/<id>", rawURI))
-		}
-	} else {
-		return nil
+	name, id, rewrite, matched, err := parseFilesAPIRef(cmd, rawURI)
+	if err != nil || !matched {
+		return err
 	}
 
 	ref := fmt.Sprintf("uri %q", rawURI)
