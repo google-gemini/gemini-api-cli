@@ -44,6 +44,26 @@ func (e ImageResponseFormatAspectRatio) ToPointer() *ImageResponseFormatAspectRa
 	return &e
 }
 
+// ImageResponseFormatAspectRatioValues returns every known ImageResponseFormatAspectRatio value in schema order.
+func ImageResponseFormatAspectRatioValues() []ImageResponseFormatAspectRatio {
+	return []ImageResponseFormatAspectRatio{
+		ImageResponseFormatAspectRatioEleven,
+		ImageResponseFormatAspectRatioTwentyThree,
+		ImageResponseFormatAspectRatioThirtyTwo,
+		ImageResponseFormatAspectRatioThirtyFour,
+		ImageResponseFormatAspectRatioFortyThree,
+		ImageResponseFormatAspectRatioFortyFive,
+		ImageResponseFormatAspectRatioFiftyFour,
+		ImageResponseFormatAspectRatioNineHundredAndSixteen,
+		ImageResponseFormatAspectRatioOneHundredAndSixtyNine,
+		ImageResponseFormatAspectRatioTwoHundredAndNineteen,
+		ImageResponseFormatAspectRatioEighteen,
+		ImageResponseFormatAspectRatioEightyOne,
+		ImageResponseFormatAspectRatioFourteen,
+		ImageResponseFormatAspectRatioFortyOne,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatAspectRatio) IsExact() bool {
 	if e != nil {
@@ -91,6 +111,14 @@ func (e ImageResponseFormatDelivery) ToPointer() *ImageResponseFormatDelivery {
 	return &e
 }
 
+// ImageResponseFormatDeliveryValues returns every known ImageResponseFormatDelivery value in schema order.
+func ImageResponseFormatDeliveryValues() []ImageResponseFormatDelivery {
+	return []ImageResponseFormatDelivery{
+		ImageResponseFormatDeliveryInline,
+		ImageResponseFormatDeliveryURI,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatDelivery) IsExact() bool {
 	if e != nil {
@@ -117,6 +145,16 @@ func (e ImageResponseFormatImageSize) ToPointer() *ImageResponseFormatImageSize 
 	return &e
 }
 
+// ImageResponseFormatImageSizeValues returns every known ImageResponseFormatImageSize value in schema order.
+func ImageResponseFormatImageSizeValues() []ImageResponseFormatImageSize {
+	return []ImageResponseFormatImageSize{
+		ImageResponseFormatImageSizeFiveHundredAndTwelve,
+		ImageResponseFormatImageSizeOneK,
+		ImageResponseFormatImageSizeTwoK,
+		ImageResponseFormatImageSizeFourK,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *ImageResponseFormatImageSize) IsExact() bool {
 	if e != nil {
@@ -138,6 +176,13 @@ const (
 
 func (e ImageResponseFormatMimeType) ToPointer() *ImageResponseFormatMimeType {
 	return &e
+}
+
+// ImageResponseFormatMimeTypeValues returns every known ImageResponseFormatMimeType value in schema order.
+func ImageResponseFormatMimeTypeValues() []ImageResponseFormatMimeType {
+	return []ImageResponseFormatMimeType{
+		ImageResponseFormatMimeTypeImageJpeg,
+	}
 }
 
 // IsExact returns true if the value matches a known enum value, false otherwise.

@@ -607,6 +607,21 @@ func (e InteractionStatus) ToPointer() *InteractionStatus {
 	return &e
 }
 
+// InteractionStatusValues returns every known InteractionStatus value in schema order.
+func InteractionStatusValues() []InteractionStatus {
+	return []InteractionStatus{
+		InteractionStatusInProgress,
+		InteractionStatusRequiresAction,
+		InteractionStatusCompleted,
+		InteractionStatusFailed,
+		InteractionStatusCancelled,
+		InteractionStatusIncomplete,
+		InteractionStatusBudgetExceeded,
+		InteractionStatusQueued,
+		InteractionStatusRequiresContinuation,
+	}
+}
+
 // IsExact returns true if the value matches a known enum value, false otherwise.
 func (e *InteractionStatus) IsExact() bool {
 	if e != nil {

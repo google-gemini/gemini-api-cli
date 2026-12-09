@@ -120,8 +120,18 @@ func (g *graph) redact(contentType string, body []byte) []byte {
 	if g == nil || len(body) == 0 {
 		return body
 	}
-	if g.sensitive(g.roots) {
-		return []byte(Mask)
+	roots := g.roots
+	if g.sensitive(roots) {
+		var nonSensitive []int
+		for _, id := range roots {
+			if id > 0 && id < len(g.nodes) && !g.nodes[id].sensitive {
+				nonSensitive = append(nonSensitive, id)
+			}
+		}
+		if len(nonSensitive) == 0 {
+			return []byte(Mask)
+		}
+		roots = nonSensitive
 	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -131,11 +141,11 @@ func (g *graph) redact(contentType string, body []byte) []byte {
 	ok := false
 	switch {
 	case mediaType == "application/x-www-form-urlencoded":
-		masked, _, ok = g.redactForm(body, g.roots)
+		masked, _, ok = g.redactForm(body, roots)
 	case mediaType == "multipart/form-data":
-		masked, _, ok = g.redactMultipart(body, params["boundary"], g.roots)
+		masked, _, ok = g.redactMultipart(body, params["boundary"], roots)
 	case mediaType == "" || mediaType == "application/json" || mediaType == "text/json" || strings.HasSuffix(mediaType, "+json"):
-		masked, _, ok = g.redactJSON(body, g.roots)
+		masked, _, ok = g.redactJSON(body, roots)
 	}
 	if !ok {
 		return []byte(Mask)
