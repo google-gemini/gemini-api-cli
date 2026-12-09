@@ -237,6 +237,11 @@ var intentAgentRunDispatch = flagutil.DispatchTable{
 			UnroutedVariants: []string{},
 		},
 		{
+			BodyKey:          "cache_control",
+			RouteIDs:         []string{"model"},
+			UnroutedVariants: []string{},
+		},
+		{
 			BodyKey:          "cached_content",
 			RouteIDs:         []string{"model"},
 			UnroutedVariants: []string{},
