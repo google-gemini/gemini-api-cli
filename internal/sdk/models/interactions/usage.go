@@ -22,6 +22,11 @@ import (
 
 // Usage - Statistics on the interaction request's token usage.
 type Usage struct {
+	// Output only. Per-modality and per-TTL breakdown of tokens written to the prompt prefix
+	// cache. Omitted when zero tokens are written (including when `mode` is
+	// `OFF`). For streaming responses, omitted on intermediate `step.stop`
+	// events and emitted reconciled on `interaction.completed`.
+	CacheWriteTokensDetails []CacheWriteModalityTokens `json:"cache_write_tokens_details,omitzero"`
 	// A breakdown of cached token usage by modality.
 	CachedTokensByModality []ModalityTokens `json:"cached_tokens_by_modality,omitzero"`
 	// Grounding tool count.
@@ -58,6 +63,13 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (u *Usage) GetCacheWriteTokensDetails() []CacheWriteModalityTokens {
+	if u == nil {
+		return nil
+	}
+	return u.CacheWriteTokensDetails
 }
 
 func (u *Usage) GetCachedTokensByModality() []ModalityTokens {

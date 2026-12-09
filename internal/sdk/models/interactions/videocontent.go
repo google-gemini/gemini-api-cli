@@ -24,6 +24,130 @@ import (
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type VideoContentCacheControlType string
+
+const (
+	VideoContentCacheControlTypeCacheControl VideoContentCacheControlType = "CacheControl"
+	VideoContentCacheControlTypeStr          VideoContentCacheControlType = "str"
+	VideoContentCacheControlTypeUnknown      VideoContentCacheControlType = "Unknown"
+)
+
+// VideoContentCacheControl - Prefix-cache marker placed at the end of this content block. Responses
+// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+type VideoContentCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type VideoContentCacheControlType
+}
+
+func CreateVideoContentCacheControlCacheControl(cacheControl CacheControl) VideoContentCacheControl {
+	typ := VideoContentCacheControlTypeCacheControl
+
+	return VideoContentCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateVideoContentCacheControlStr(str string) VideoContentCacheControl {
+	typ := VideoContentCacheControlTypeStr
+
+	return VideoContentCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateVideoContentCacheControlUnknown(raw json.RawMessage) VideoContentCacheControl {
+	return VideoContentCacheControl{
+		UnknownRaw: raw,
+		Type:       VideoContentCacheControlTypeUnknown,
+	}
+}
+
+func (u VideoContentCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u VideoContentCacheControl) IsUnknown() bool {
+	return u.Type == VideoContentCacheControlTypeUnknown
+}
+
+func (u *VideoContentCacheControl) UnmarshalJSON(data []byte) error {
+	*u = VideoContentCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  VideoContentCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  VideoContentCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for VideoContentCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = VideoContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = VideoContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(VideoContentCacheControlType)
+	switch best.Type {
+	case VideoContentCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case VideoContentCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for VideoContentCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = VideoContentCacheControlTypeUnknown
+	return nil
+}
+
+func (u VideoContentCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type VideoContentCacheControl: all fields are null")
+}
+
 // VideoContentMimeType - The mime type of the video.
 type VideoContentMimeType string
 
@@ -201,6 +325,9 @@ func (u Processing) MarshalJSON() ([]byte, error) {
 
 // VideoContent - A video content block.
 type VideoContent struct {
+	// Prefix-cache marker placed at the end of this content block. Responses
+	// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+	CacheControl *VideoContentCacheControl `json:"cache_control,omitzero"`
 	// The video content.
 	Data *string `json:"data,omitzero"`
 	// The mime type of the video.
@@ -226,6 +353,13 @@ func (v *VideoContent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (v *VideoContent) GetCacheControl() *VideoContentCacheControl {
+	if v == nil {
+		return nil
+	}
+	return v.CacheControl
 }
 
 func (v *VideoContent) GetData() *string {

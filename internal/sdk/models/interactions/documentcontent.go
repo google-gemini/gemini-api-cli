@@ -24,6 +24,130 @@ import (
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type DocumentContentCacheControlType string
+
+const (
+	DocumentContentCacheControlTypeCacheControl DocumentContentCacheControlType = "CacheControl"
+	DocumentContentCacheControlTypeStr          DocumentContentCacheControlType = "str"
+	DocumentContentCacheControlTypeUnknown      DocumentContentCacheControlType = "Unknown"
+)
+
+// DocumentContentCacheControl - Prefix-cache marker placed at the end of this content block. Responses
+// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+type DocumentContentCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type DocumentContentCacheControlType
+}
+
+func CreateDocumentContentCacheControlCacheControl(cacheControl CacheControl) DocumentContentCacheControl {
+	typ := DocumentContentCacheControlTypeCacheControl
+
+	return DocumentContentCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateDocumentContentCacheControlStr(str string) DocumentContentCacheControl {
+	typ := DocumentContentCacheControlTypeStr
+
+	return DocumentContentCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateDocumentContentCacheControlUnknown(raw json.RawMessage) DocumentContentCacheControl {
+	return DocumentContentCacheControl{
+		UnknownRaw: raw,
+		Type:       DocumentContentCacheControlTypeUnknown,
+	}
+}
+
+func (u DocumentContentCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u DocumentContentCacheControl) IsUnknown() bool {
+	return u.Type == DocumentContentCacheControlTypeUnknown
+}
+
+func (u *DocumentContentCacheControl) UnmarshalJSON(data []byte) error {
+	*u = DocumentContentCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  DocumentContentCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  DocumentContentCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for DocumentContentCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = DocumentContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = DocumentContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(DocumentContentCacheControlType)
+	switch best.Type {
+	case DocumentContentCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case DocumentContentCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for DocumentContentCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = DocumentContentCacheControlTypeUnknown
+	return nil
+}
+
+func (u DocumentContentCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type DocumentContentCacheControl: all fields are null")
+}
+
 // DocumentContentMimeType - The mime type of the document.
 type DocumentContentMimeType string
 
@@ -203,6 +327,9 @@ func (u DocumentProcessing) MarshalJSON() ([]byte, error) {
 
 // DocumentContent - A document content block.
 type DocumentContent struct {
+	// Prefix-cache marker placed at the end of this content block. Responses
+	// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+	CacheControl *DocumentContentCacheControl `json:"cache_control,omitzero"`
 	// The document content.
 	Data *string `json:"data,omitzero"`
 	// The mime type of the document.
@@ -225,6 +352,13 @@ func (d *DocumentContent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (d *DocumentContent) GetCacheControl() *DocumentContentCacheControl {
+	if d == nil {
+		return nil
+	}
+	return d.CacheControl
 }
 
 func (d *DocumentContent) GetData() *string {

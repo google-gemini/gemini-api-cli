@@ -21,11 +21,15 @@ import (
 )
 
 // RequestCacheControlMode - Required. Request-level prefix caching mode. Omitting `cache_control` applies the
-// project or platform default.
+// project or platform default (automatic `"5m"` caching). Must be set to a
+// value other than `MODE_UNSPECIFIED` whenever `cache_control` is provided on
+// the request (otherwise returns `INVALID_ARGUMENT`).
 type RequestCacheControlMode string
 
 const (
-	RequestCacheControlModeOff RequestCacheControlMode = "off"
+	RequestCacheControlModeAuto     RequestCacheControlMode = "auto"
+	RequestCacheControlModeExplicit RequestCacheControlMode = "explicit"
+	RequestCacheControlModeOff      RequestCacheControlMode = "off"
 )
 
 func (e RequestCacheControlMode) ToPointer() *RequestCacheControlMode {
@@ -36,7 +40,7 @@ func (e RequestCacheControlMode) ToPointer() *RequestCacheControlMode {
 func (e *RequestCacheControlMode) IsExact() bool {
 	if e != nil {
 		switch *e {
-		case "off":
+		case "auto", "explicit", "off":
 			return true
 		}
 	}
@@ -46,8 +50,22 @@ func (e *RequestCacheControlMode) IsExact() bool {
 // RequestCacheControl - Request-level prefix caching controls.
 type RequestCacheControl struct {
 	// Required. Request-level prefix caching mode. Omitting `cache_control` applies the
-	// project or platform default.
+	// project or platform default (automatic `"5m"` caching). Must be set to a
+	// value other than `MODE_UNSPECIFIED` whenever `cache_control` is provided on
+	// the request (otherwise returns `INVALID_ARGUMENT`).
 	Mode RequestCacheControlMode `json:"mode"`
+	// Cache retention tier for request-level caching.
+	//
+	// Supported values: `"5m"` (default when `mode` is `AUTO`), `"1h"`, and
+	// `"ephemeral"`.
+	//
+	// * `"5m"` and `"1h"` are valid only when `mode` is `AUTO`; passing them with
+	//   `EXPLICIT` or `OFF` returns `INVALID_ARGUMENT`.
+	// * `"ephemeral"` is valid with any `mode` (`AUTO`, `EXPLICIT`, or `OFF`) and
+	//   keeps any lookups and writes in-memory only (no durable storage).
+	// * Returns `INVALID_ARGUMENT` if `"ephemeral"` is mixed with `"5m"` or
+	//   `"1h"` across root and inline markers in the same request.
+	TTL *string `json:"ttl,omitzero"`
 }
 
 func (r RequestCacheControl) MarshalJSON() ([]byte, error) {
@@ -66,4 +84,11 @@ func (r *RequestCacheControl) GetMode() RequestCacheControlMode {
 		return RequestCacheControlMode("")
 	}
 	return r.Mode
+}
+
+func (r *RequestCacheControl) GetTTL() *string {
+	if r == nil {
+		return nil
+	}
+	return r.TTL
 }

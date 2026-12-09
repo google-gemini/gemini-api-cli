@@ -17,11 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type FileSearchCacheControlType string
+
+const (
+	FileSearchCacheControlTypeCacheControl FileSearchCacheControlType = "CacheControl"
+	FileSearchCacheControlTypeStr          FileSearchCacheControlType = "str"
+	FileSearchCacheControlTypeUnknown      FileSearchCacheControlType = "Unknown"
+)
+
+// FileSearchCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type FileSearchCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type FileSearchCacheControlType
+}
+
+func CreateFileSearchCacheControlCacheControl(cacheControl CacheControl) FileSearchCacheControl {
+	typ := FileSearchCacheControlTypeCacheControl
+
+	return FileSearchCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateFileSearchCacheControlStr(str string) FileSearchCacheControl {
+	typ := FileSearchCacheControlTypeStr
+
+	return FileSearchCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateFileSearchCacheControlUnknown(raw json.RawMessage) FileSearchCacheControl {
+	return FileSearchCacheControl{
+		UnknownRaw: raw,
+		Type:       FileSearchCacheControlTypeUnknown,
+	}
+}
+
+func (u FileSearchCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u FileSearchCacheControl) IsUnknown() bool {
+	return u.Type == FileSearchCacheControlTypeUnknown
+}
+
+func (u *FileSearchCacheControl) UnmarshalJSON(data []byte) error {
+	*u = FileSearchCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  FileSearchCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  FileSearchCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for FileSearchCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = FileSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = FileSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(FileSearchCacheControlType)
+	switch best.Type {
+	case FileSearchCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case FileSearchCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for FileSearchCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = FileSearchCacheControlTypeUnknown
+	return nil
+}
+
+func (u FileSearchCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type FileSearchCacheControl: all fields are null")
+}
+
 // FileSearch - A tool that can be used by the model to search files.
 type FileSearch struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *FileSearchCacheControl `json:"cache_control,omitzero"`
 	// The file search store names to search.
 	FileSearchStoreNames []string `json:"file_search_store_names,omitzero"`
 	// Metadata filter to apply to the semantic retrieval documents and chunks.
@@ -41,6 +174,13 @@ func (f *FileSearch) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (f *FileSearch) GetCacheControl() *FileSearchCacheControl {
+	if f == nil {
+		return nil
+	}
+	return f.CacheControl
 }
 
 func (f *FileSearch) GetFileSearchStoreNames() []string {

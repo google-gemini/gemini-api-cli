@@ -17,13 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type TextContentCacheControlType string
+
+const (
+	TextContentCacheControlTypeCacheControl TextContentCacheControlType = "CacheControl"
+	TextContentCacheControlTypeStr          TextContentCacheControlType = "str"
+	TextContentCacheControlTypeUnknown      TextContentCacheControlType = "Unknown"
+)
+
+// TextContentCacheControl - Prefix-cache marker placed at the end of this content block. Responses
+// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+type TextContentCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type TextContentCacheControlType
+}
+
+func CreateTextContentCacheControlCacheControl(cacheControl CacheControl) TextContentCacheControl {
+	typ := TextContentCacheControlTypeCacheControl
+
+	return TextContentCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateTextContentCacheControlStr(str string) TextContentCacheControl {
+	typ := TextContentCacheControlTypeStr
+
+	return TextContentCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateTextContentCacheControlUnknown(raw json.RawMessage) TextContentCacheControl {
+	return TextContentCacheControl{
+		UnknownRaw: raw,
+		Type:       TextContentCacheControlTypeUnknown,
+	}
+}
+
+func (u TextContentCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u TextContentCacheControl) IsUnknown() bool {
+	return u.Type == TextContentCacheControlTypeUnknown
+}
+
+func (u *TextContentCacheControl) UnmarshalJSON(data []byte) error {
+	*u = TextContentCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  TextContentCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  TextContentCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for TextContentCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = TextContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = TextContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(TextContentCacheControlType)
+	switch best.Type {
+	case TextContentCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case TextContentCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for TextContentCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = TextContentCacheControlTypeUnknown
+	return nil
+}
+
+func (u TextContentCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type TextContentCacheControl: all fields are null")
+}
 
 // TextContent - A text content block.
 type TextContent struct {
 	// Citation information for model-generated content.
 	Annotations []Annotation `json:"annotations,omitzero"`
+	// Prefix-cache marker placed at the end of this content block. Responses
+	// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+	CacheControl *TextContentCacheControl `json:"cache_control,omitzero"`
 	// Required. The text content.
 	Text string `json:"text"`
 	//lint:ignore U1000 accessed via reflection for JSON marshaling
@@ -46,6 +177,13 @@ func (t *TextContent) GetAnnotations() []Annotation {
 		return nil
 	}
 	return t.Annotations
+}
+
+func (t *TextContent) GetCacheControl() *TextContentCacheControl {
+	if t == nil {
+		return nil
+	}
+	return t.CacheControl
 }
 
 func (t *TextContent) GetText() string {

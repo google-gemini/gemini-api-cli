@@ -17,13 +17,146 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type MCPServerCacheControlType string
+
+const (
+	MCPServerCacheControlTypeCacheControl MCPServerCacheControlType = "CacheControl"
+	MCPServerCacheControlTypeStr          MCPServerCacheControlType = "str"
+	MCPServerCacheControlTypeUnknown      MCPServerCacheControlType = "Unknown"
+)
+
+// MCPServerCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type MCPServerCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type MCPServerCacheControlType
+}
+
+func CreateMCPServerCacheControlCacheControl(cacheControl CacheControl) MCPServerCacheControl {
+	typ := MCPServerCacheControlTypeCacheControl
+
+	return MCPServerCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateMCPServerCacheControlStr(str string) MCPServerCacheControl {
+	typ := MCPServerCacheControlTypeStr
+
+	return MCPServerCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateMCPServerCacheControlUnknown(raw json.RawMessage) MCPServerCacheControl {
+	return MCPServerCacheControl{
+		UnknownRaw: raw,
+		Type:       MCPServerCacheControlTypeUnknown,
+	}
+}
+
+func (u MCPServerCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u MCPServerCacheControl) IsUnknown() bool {
+	return u.Type == MCPServerCacheControlTypeUnknown
+}
+
+func (u *MCPServerCacheControl) UnmarshalJSON(data []byte) error {
+	*u = MCPServerCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  MCPServerCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  MCPServerCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for MCPServerCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = MCPServerCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = MCPServerCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(MCPServerCacheControlType)
+	switch best.Type {
+	case MCPServerCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case MCPServerCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for MCPServerCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = MCPServerCacheControlTypeUnknown
+	return nil
+}
+
+func (u MCPServerCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type MCPServerCacheControl: all fields are null")
+}
 
 // A MCPServer is a server that can be called by the model to perform actions.
 type MCPServer struct {
 	// The allowed tools.
 	AllowedTools []AllowedTools `json:"allowed_tools,omitzero"`
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *MCPServerCacheControl `json:"cache_control,omitzero"`
 	// If true, loading of tools on this MCP server is deferred.
 	DeferLoading *bool `json:"defer_loading,omitzero"`
 	// Optional: Fields for authentication headers, timeouts, etc., if needed.
@@ -53,6 +186,13 @@ func (m *MCPServer) GetAllowedTools() []AllowedTools {
 		return nil
 	}
 	return m.AllowedTools
+}
+
+func (m *MCPServer) GetCacheControl() *MCPServerCacheControl {
+	if m == nil {
+		return nil
+	}
+	return m.CacheControl
 }
 
 func (m *MCPServer) GetDeferLoading() *bool {

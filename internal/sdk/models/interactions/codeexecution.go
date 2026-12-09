@@ -17,11 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type CodeExecutionCacheControlType string
+
+const (
+	CodeExecutionCacheControlTypeCacheControl CodeExecutionCacheControlType = "CacheControl"
+	CodeExecutionCacheControlTypeStr          CodeExecutionCacheControlType = "str"
+	CodeExecutionCacheControlTypeUnknown      CodeExecutionCacheControlType = "Unknown"
+)
+
+// CodeExecutionCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type CodeExecutionCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type CodeExecutionCacheControlType
+}
+
+func CreateCodeExecutionCacheControlCacheControl(cacheControl CacheControl) CodeExecutionCacheControl {
+	typ := CodeExecutionCacheControlTypeCacheControl
+
+	return CodeExecutionCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateCodeExecutionCacheControlStr(str string) CodeExecutionCacheControl {
+	typ := CodeExecutionCacheControlTypeStr
+
+	return CodeExecutionCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateCodeExecutionCacheControlUnknown(raw json.RawMessage) CodeExecutionCacheControl {
+	return CodeExecutionCacheControl{
+		UnknownRaw: raw,
+		Type:       CodeExecutionCacheControlTypeUnknown,
+	}
+}
+
+func (u CodeExecutionCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u CodeExecutionCacheControl) IsUnknown() bool {
+	return u.Type == CodeExecutionCacheControlTypeUnknown
+}
+
+func (u *CodeExecutionCacheControl) UnmarshalJSON(data []byte) error {
+	*u = CodeExecutionCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  CodeExecutionCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  CodeExecutionCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for CodeExecutionCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = CodeExecutionCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = CodeExecutionCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(CodeExecutionCacheControlType)
+	switch best.Type {
+	case CodeExecutionCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case CodeExecutionCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for CodeExecutionCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = CodeExecutionCacheControlTypeUnknown
+	return nil
+}
+
+func (u CodeExecutionCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type CodeExecutionCacheControl: all fields are null")
+}
+
 // CodeExecution - A tool that can be used by the model to execute code.
 type CodeExecution struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *CodeExecutionCacheControl `json:"cache_control,omitzero"`
 	//lint:ignore U1000 accessed via reflection for JSON marshaling
 	type_ string `const:"code_execution" json:"type"`
 }
@@ -35,6 +168,13 @@ func (c *CodeExecution) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (c *CodeExecution) GetCacheControl() *CodeExecutionCacheControl {
+	if c == nil {
+		return nil
+	}
+	return c.CacheControl
 }
 
 func (c *CodeExecution) GetType() string {

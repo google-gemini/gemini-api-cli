@@ -17,8 +17,137 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type ToolSearchCacheControlType string
+
+const (
+	ToolSearchCacheControlTypeCacheControl ToolSearchCacheControlType = "CacheControl"
+	ToolSearchCacheControlTypeStr          ToolSearchCacheControlType = "str"
+	ToolSearchCacheControlTypeUnknown      ToolSearchCacheControlType = "Unknown"
+)
+
+// ToolSearchCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type ToolSearchCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type ToolSearchCacheControlType
+}
+
+func CreateToolSearchCacheControlCacheControl(cacheControl CacheControl) ToolSearchCacheControl {
+	typ := ToolSearchCacheControlTypeCacheControl
+
+	return ToolSearchCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateToolSearchCacheControlStr(str string) ToolSearchCacheControl {
+	typ := ToolSearchCacheControlTypeStr
+
+	return ToolSearchCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateToolSearchCacheControlUnknown(raw json.RawMessage) ToolSearchCacheControl {
+	return ToolSearchCacheControl{
+		UnknownRaw: raw,
+		Type:       ToolSearchCacheControlTypeUnknown,
+	}
+}
+
+func (u ToolSearchCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u ToolSearchCacheControl) IsUnknown() bool {
+	return u.Type == ToolSearchCacheControlTypeUnknown
+}
+
+func (u *ToolSearchCacheControl) UnmarshalJSON(data []byte) error {
+	*u = ToolSearchCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ToolSearchCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ToolSearchCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for ToolSearchCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ToolSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ToolSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(ToolSearchCacheControlType)
+	switch best.Type {
+	case ToolSearchCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case ToolSearchCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for ToolSearchCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = ToolSearchCacheControlTypeUnknown
+	return nil
+}
+
+func (u ToolSearchCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type ToolSearchCacheControl: all fields are null")
+}
 
 // Execution - The execution mode of the tool search.
 type Execution string
@@ -47,6 +176,10 @@ func (e *Execution) IsExact() bool {
 // the model’s context on demand. This allows clients to avoid loading all tool
 // definitions up front and may help reduce overall token usage and cost.
 type ToolSearch struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *ToolSearchCacheControl `json:"cache_control,omitzero"`
 	// A description of the function. To be set only for client-side execution.
 	Description *string `json:"description,omitzero"`
 	// The execution mode of the tool search.
@@ -69,6 +202,13 @@ func (t *ToolSearch) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (t *ToolSearch) GetCacheControl() *ToolSearchCacheControl {
+	if t == nil {
+		return nil
+	}
+	return t.CacheControl
 }
 
 func (t *ToolSearch) GetDescription() *string {

@@ -196,7 +196,9 @@ func (u InteractionAgentConfig) MarshalJSON() ([]byte, error) {
 type InteractionCacheControlEnum string
 
 const (
-	InteractionCacheControlEnumOff InteractionCacheControlEnum = "off"
+	InteractionCacheControlEnumAuto     InteractionCacheControlEnum = "auto"
+	InteractionCacheControlEnumExplicit InteractionCacheControlEnum = "explicit"
+	InteractionCacheControlEnumOff      InteractionCacheControlEnum = "off"
 )
 
 func (e InteractionCacheControlEnum) ToPointer() *InteractionCacheControlEnum {
@@ -207,7 +209,7 @@ func (e InteractionCacheControlEnum) ToPointer() *InteractionCacheControlEnum {
 func (e *InteractionCacheControlEnum) IsExact() bool {
 	if e != nil {
 		switch *e {
-		case "off":
+		case "auto", "explicit", "off":
 			return true
 		}
 	}

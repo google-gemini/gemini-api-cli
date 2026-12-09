@@ -17,8 +17,137 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type RetrievalCacheControlType string
+
+const (
+	RetrievalCacheControlTypeCacheControl RetrievalCacheControlType = "CacheControl"
+	RetrievalCacheControlTypeStr          RetrievalCacheControlType = "str"
+	RetrievalCacheControlTypeUnknown      RetrievalCacheControlType = "Unknown"
+)
+
+// RetrievalCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type RetrievalCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type RetrievalCacheControlType
+}
+
+func CreateRetrievalCacheControlCacheControl(cacheControl CacheControl) RetrievalCacheControl {
+	typ := RetrievalCacheControlTypeCacheControl
+
+	return RetrievalCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateRetrievalCacheControlStr(str string) RetrievalCacheControl {
+	typ := RetrievalCacheControlTypeStr
+
+	return RetrievalCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateRetrievalCacheControlUnknown(raw json.RawMessage) RetrievalCacheControl {
+	return RetrievalCacheControl{
+		UnknownRaw: raw,
+		Type:       RetrievalCacheControlTypeUnknown,
+	}
+}
+
+func (u RetrievalCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u RetrievalCacheControl) IsUnknown() bool {
+	return u.Type == RetrievalCacheControlTypeUnknown
+}
+
+func (u *RetrievalCacheControl) UnmarshalJSON(data []byte) error {
+	*u = RetrievalCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  RetrievalCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  RetrievalCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for RetrievalCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = RetrievalCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = RetrievalCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(RetrievalCacheControlType)
+	switch best.Type {
+	case RetrievalCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case RetrievalCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for RetrievalCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = RetrievalCacheControlTypeUnknown
+	return nil
+}
+
+func (u RetrievalCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type RetrievalCacheControl: all fields are null")
+}
 
 type RetrievalRetrievalType string
 
@@ -46,6 +175,10 @@ func (e *RetrievalRetrievalType) IsExact() bool {
 
 // Retrieval - A tool that can be used by the model to retrieve files.
 type Retrieval struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *RetrievalCacheControl `json:"cache_control,omitzero"`
 	// Used to specify configuration for ExaAISearch.
 	ExaAiSearchConfig *ExaAISearchConfig `json:"exa_ai_search_config,omitzero"`
 	// Used to specify configuration for ParallelAISearch.
@@ -69,6 +202,13 @@ func (r *Retrieval) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (r *Retrieval) GetCacheControl() *RetrievalCacheControl {
+	if r == nil {
+		return nil
+	}
+	return r.CacheControl
 }
 
 func (r *Retrieval) GetExaAiSearchConfig() *ExaAISearchConfig {

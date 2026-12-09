@@ -17,8 +17,137 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type ComputerUseCacheControlType string
+
+const (
+	ComputerUseCacheControlTypeCacheControl ComputerUseCacheControlType = "CacheControl"
+	ComputerUseCacheControlTypeStr          ComputerUseCacheControlType = "str"
+	ComputerUseCacheControlTypeUnknown      ComputerUseCacheControlType = "Unknown"
+)
+
+// ComputerUseCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type ComputerUseCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type ComputerUseCacheControlType
+}
+
+func CreateComputerUseCacheControlCacheControl(cacheControl CacheControl) ComputerUseCacheControl {
+	typ := ComputerUseCacheControlTypeCacheControl
+
+	return ComputerUseCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateComputerUseCacheControlStr(str string) ComputerUseCacheControl {
+	typ := ComputerUseCacheControlTypeStr
+
+	return ComputerUseCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateComputerUseCacheControlUnknown(raw json.RawMessage) ComputerUseCacheControl {
+	return ComputerUseCacheControl{
+		UnknownRaw: raw,
+		Type:       ComputerUseCacheControlTypeUnknown,
+	}
+}
+
+func (u ComputerUseCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u ComputerUseCacheControl) IsUnknown() bool {
+	return u.Type == ComputerUseCacheControlTypeUnknown
+}
+
+func (u *ComputerUseCacheControl) UnmarshalJSON(data []byte) error {
+	*u = ComputerUseCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ComputerUseCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ComputerUseCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for ComputerUseCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ComputerUseCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ComputerUseCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(ComputerUseCacheControlType)
+	switch best.Type {
+	case ComputerUseCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case ComputerUseCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for ComputerUseCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = ComputerUseCacheControlTypeUnknown
+	return nil
+}
+
+func (u ComputerUseCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type ComputerUseCacheControl: all fields are null")
+}
 
 type DisabledSafetyPolicy string
 
@@ -73,6 +202,10 @@ func (e *EnvironmentEnum) IsExact() bool {
 
 // ComputerUse - A tool that can be used by the model to interact with the computer.
 type ComputerUse struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *ComputerUseCacheControl `json:"cache_control,omitzero"`
 	// Optional. Disabled safety policies for computer use.
 	DisabledSafetyPolicies []DisabledSafetyPolicy `json:"disabled_safety_policies,omitzero"`
 	// Whether enable the prompt injection detection check on computer-use
@@ -95,6 +228,13 @@ func (c *ComputerUse) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (c *ComputerUse) GetCacheControl() *ComputerUseCacheControl {
+	if c == nil {
+		return nil
+	}
+	return c.CacheControl
 }
 
 func (c *ComputerUse) GetDisabledSafetyPolicies() []DisabledSafetyPolicy {

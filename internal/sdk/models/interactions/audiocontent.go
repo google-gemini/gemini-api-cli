@@ -24,6 +24,130 @@ import (
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type AudioContentCacheControlType string
+
+const (
+	AudioContentCacheControlTypeCacheControl AudioContentCacheControlType = "CacheControl"
+	AudioContentCacheControlTypeStr          AudioContentCacheControlType = "str"
+	AudioContentCacheControlTypeUnknown      AudioContentCacheControlType = "Unknown"
+)
+
+// AudioContentCacheControl - Prefix-cache marker placed at the end of this content block. Responses
+// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+type AudioContentCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type AudioContentCacheControlType
+}
+
+func CreateAudioContentCacheControlCacheControl(cacheControl CacheControl) AudioContentCacheControl {
+	typ := AudioContentCacheControlTypeCacheControl
+
+	return AudioContentCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateAudioContentCacheControlStr(str string) AudioContentCacheControl {
+	typ := AudioContentCacheControlTypeStr
+
+	return AudioContentCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateAudioContentCacheControlUnknown(raw json.RawMessage) AudioContentCacheControl {
+	return AudioContentCacheControl{
+		UnknownRaw: raw,
+		Type:       AudioContentCacheControlTypeUnknown,
+	}
+}
+
+func (u AudioContentCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u AudioContentCacheControl) IsUnknown() bool {
+	return u.Type == AudioContentCacheControlTypeUnknown
+}
+
+func (u *AudioContentCacheControl) UnmarshalJSON(data []byte) error {
+	*u = AudioContentCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  AudioContentCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  AudioContentCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for AudioContentCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = AudioContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = AudioContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(AudioContentCacheControlType)
+	switch best.Type {
+	case AudioContentCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case AudioContentCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for AudioContentCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = AudioContentCacheControlTypeUnknown
+	return nil
+}
+
+func (u AudioContentCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type AudioContentCacheControl: all fields are null")
+}
+
 // AudioContentMimeType - The mime type of the audio.
 type AudioContentMimeType string
 
@@ -204,6 +328,9 @@ func (u AudioProcessing) MarshalJSON() ([]byte, error) {
 
 // AudioContent - An audio content block.
 type AudioContent struct {
+	// Prefix-cache marker placed at the end of this content block. Responses
+	// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+	CacheControl *AudioContentCacheControl `json:"cache_control,omitzero"`
 	// The number of audio channels.
 	Channels *int `json:"channels,omitzero"`
 	// The audio content.
@@ -229,6 +356,13 @@ func (a *AudioContent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (a *AudioContent) GetCacheControl() *AudioContentCacheControl {
+	if a == nil {
+		return nil
+	}
+	return a.CacheControl
 }
 
 func (a *AudioContent) GetChannels() *int {

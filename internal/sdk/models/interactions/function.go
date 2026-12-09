@@ -17,11 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type FunctionCacheControlType string
+
+const (
+	FunctionCacheControlTypeCacheControl FunctionCacheControlType = "CacheControl"
+	FunctionCacheControlTypeStr          FunctionCacheControlType = "str"
+	FunctionCacheControlTypeUnknown      FunctionCacheControlType = "Unknown"
+)
+
+// FunctionCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type FunctionCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type FunctionCacheControlType
+}
+
+func CreateFunctionCacheControlCacheControl(cacheControl CacheControl) FunctionCacheControl {
+	typ := FunctionCacheControlTypeCacheControl
+
+	return FunctionCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateFunctionCacheControlStr(str string) FunctionCacheControl {
+	typ := FunctionCacheControlTypeStr
+
+	return FunctionCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateFunctionCacheControlUnknown(raw json.RawMessage) FunctionCacheControl {
+	return FunctionCacheControl{
+		UnknownRaw: raw,
+		Type:       FunctionCacheControlTypeUnknown,
+	}
+}
+
+func (u FunctionCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u FunctionCacheControl) IsUnknown() bool {
+	return u.Type == FunctionCacheControlTypeUnknown
+}
+
+func (u *FunctionCacheControl) UnmarshalJSON(data []byte) error {
+	*u = FunctionCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  FunctionCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  FunctionCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for FunctionCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = FunctionCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = FunctionCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(FunctionCacheControlType)
+	switch best.Type {
+	case FunctionCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case FunctionCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for FunctionCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = FunctionCacheControlTypeUnknown
+	return nil
+}
+
+func (u FunctionCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type FunctionCacheControl: all fields are null")
+}
+
 // Function - A tool that can be used by the model.
 type Function struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *FunctionCacheControl `json:"cache_control,omitzero"`
 	// If true, the function's loading is deferred.
 	DeferLoading *bool `json:"defer_loading,omitzero"`
 	// A description of the function.
@@ -50,6 +183,13 @@ func (f *Function) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (f *Function) GetCacheControl() *FunctionCacheControl {
+	if f == nil {
+		return nil
+	}
+	return f.CacheControl
 }
 
 func (f *Function) GetDeferLoading() *bool {

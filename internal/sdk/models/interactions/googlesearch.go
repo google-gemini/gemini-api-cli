@@ -17,8 +17,137 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type GoogleSearchCacheControlType string
+
+const (
+	GoogleSearchCacheControlTypeCacheControl GoogleSearchCacheControlType = "CacheControl"
+	GoogleSearchCacheControlTypeStr          GoogleSearchCacheControlType = "str"
+	GoogleSearchCacheControlTypeUnknown      GoogleSearchCacheControlType = "Unknown"
+)
+
+// GoogleSearchCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type GoogleSearchCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type GoogleSearchCacheControlType
+}
+
+func CreateGoogleSearchCacheControlCacheControl(cacheControl CacheControl) GoogleSearchCacheControl {
+	typ := GoogleSearchCacheControlTypeCacheControl
+
+	return GoogleSearchCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateGoogleSearchCacheControlStr(str string) GoogleSearchCacheControl {
+	typ := GoogleSearchCacheControlTypeStr
+
+	return GoogleSearchCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateGoogleSearchCacheControlUnknown(raw json.RawMessage) GoogleSearchCacheControl {
+	return GoogleSearchCacheControl{
+		UnknownRaw: raw,
+		Type:       GoogleSearchCacheControlTypeUnknown,
+	}
+}
+
+func (u GoogleSearchCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u GoogleSearchCacheControl) IsUnknown() bool {
+	return u.Type == GoogleSearchCacheControlTypeUnknown
+}
+
+func (u *GoogleSearchCacheControl) UnmarshalJSON(data []byte) error {
+	*u = GoogleSearchCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  GoogleSearchCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  GoogleSearchCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for GoogleSearchCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = GoogleSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = GoogleSearchCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(GoogleSearchCacheControlType)
+	switch best.Type {
+	case GoogleSearchCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case GoogleSearchCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for GoogleSearchCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = GoogleSearchCacheControlTypeUnknown
+	return nil
+}
+
+func (u GoogleSearchCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type GoogleSearchCacheControl: all fields are null")
+}
 
 type GoogleSearchSearchType string
 
@@ -45,6 +174,10 @@ func (e *GoogleSearchSearchType) IsExact() bool {
 
 // GoogleSearch - A tool that can be used by the model to search Google.
 type GoogleSearch struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *GoogleSearchCacheControl `json:"cache_control,omitzero"`
 	// The types of search grounding to enable.
 	SearchTypes []GoogleSearchSearchType `json:"search_types,omitzero"`
 	//lint:ignore U1000 accessed via reflection for JSON marshaling
@@ -60,6 +193,13 @@ func (g *GoogleSearch) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (g *GoogleSearch) GetCacheControl() *GoogleSearchCacheControl {
+	if g == nil {
+		return nil
+	}
+	return g.CacheControl
 }
 
 func (g *GoogleSearch) GetSearchTypes() []GoogleSearchSearchType {

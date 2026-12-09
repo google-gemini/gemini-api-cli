@@ -17,11 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type GoogleMapsCacheControlType string
+
+const (
+	GoogleMapsCacheControlTypeCacheControl GoogleMapsCacheControlType = "CacheControl"
+	GoogleMapsCacheControlTypeStr          GoogleMapsCacheControlType = "str"
+	GoogleMapsCacheControlTypeUnknown      GoogleMapsCacheControlType = "Unknown"
+)
+
+// GoogleMapsCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type GoogleMapsCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type GoogleMapsCacheControlType
+}
+
+func CreateGoogleMapsCacheControlCacheControl(cacheControl CacheControl) GoogleMapsCacheControl {
+	typ := GoogleMapsCacheControlTypeCacheControl
+
+	return GoogleMapsCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateGoogleMapsCacheControlStr(str string) GoogleMapsCacheControl {
+	typ := GoogleMapsCacheControlTypeStr
+
+	return GoogleMapsCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateGoogleMapsCacheControlUnknown(raw json.RawMessage) GoogleMapsCacheControl {
+	return GoogleMapsCacheControl{
+		UnknownRaw: raw,
+		Type:       GoogleMapsCacheControlTypeUnknown,
+	}
+}
+
+func (u GoogleMapsCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u GoogleMapsCacheControl) IsUnknown() bool {
+	return u.Type == GoogleMapsCacheControlTypeUnknown
+}
+
+func (u *GoogleMapsCacheControl) UnmarshalJSON(data []byte) error {
+	*u = GoogleMapsCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  GoogleMapsCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  GoogleMapsCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for GoogleMapsCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = GoogleMapsCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = GoogleMapsCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(GoogleMapsCacheControlType)
+	switch best.Type {
+	case GoogleMapsCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case GoogleMapsCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for GoogleMapsCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = GoogleMapsCacheControlTypeUnknown
+	return nil
+}
+
+func (u GoogleMapsCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type GoogleMapsCacheControl: all fields are null")
+}
+
 // GoogleMaps - A tool that can be used by the model to call Google Maps.
 type GoogleMaps struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *GoogleMapsCacheControl `json:"cache_control,omitzero"`
 	// Whether to return a widget context token in the tool call result of the
 	// response.
 	EnableWidget *bool `json:"enable_widget,omitzero"`
@@ -42,6 +175,13 @@ func (g *GoogleMaps) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (g *GoogleMaps) GetCacheControl() *GoogleMapsCacheControl {
+	if g == nil {
+		return nil
+	}
+	return g.CacheControl
 }
 
 func (g *GoogleMaps) GetEnableWidget() *bool {

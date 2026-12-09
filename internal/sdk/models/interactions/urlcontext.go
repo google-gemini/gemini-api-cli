@@ -17,11 +17,144 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
 
+type URLContextCacheControlType string
+
+const (
+	URLContextCacheControlTypeCacheControl URLContextCacheControlType = "CacheControl"
+	URLContextCacheControlTypeStr          URLContextCacheControlType = "str"
+	URLContextCacheControlTypeUnknown      URLContextCacheControlType = "Unknown"
+)
+
+// URLContextCacheControl - Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+// Responses serialize inline markers as objects (for example,
+// `{"ttl": "1h"}`).
+type URLContextCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type URLContextCacheControlType
+}
+
+func CreateURLContextCacheControlCacheControl(cacheControl CacheControl) URLContextCacheControl {
+	typ := URLContextCacheControlTypeCacheControl
+
+	return URLContextCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateURLContextCacheControlStr(str string) URLContextCacheControl {
+	typ := URLContextCacheControlTypeStr
+
+	return URLContextCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateURLContextCacheControlUnknown(raw json.RawMessage) URLContextCacheControl {
+	return URLContextCacheControl{
+		UnknownRaw: raw,
+		Type:       URLContextCacheControlTypeUnknown,
+	}
+}
+
+func (u URLContextCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u URLContextCacheControl) IsUnknown() bool {
+	return u.Type == URLContextCacheControlTypeUnknown
+}
+
+func (u *URLContextCacheControl) UnmarshalJSON(data []byte) error {
+	*u = URLContextCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  URLContextCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  URLContextCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for URLContextCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = URLContextCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = URLContextCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(URLContextCacheControlType)
+	switch best.Type {
+	case URLContextCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case URLContextCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for URLContextCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = URLContextCacheControlTypeUnknown
+	return nil
+}
+
+func (u URLContextCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type URLContextCacheControl: all fields are null")
+}
+
 // URLContext - A tool that can be used by the model to fetch URL context.
 type URLContext struct {
+	// Prefix-cache marker placed at the end of this `Tool` entry in `tools`.
+	// Responses serialize inline markers as objects (for example,
+	// `{"ttl": "1h"}`).
+	CacheControl *URLContextCacheControl `json:"cache_control,omitzero"`
 	//lint:ignore U1000 accessed via reflection for JSON marshaling
 	type_ string `const:"url_context" json:"type"`
 }
@@ -35,6 +168,13 @@ func (u *URLContext) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (u *URLContext) GetCacheControl() *URLContextCacheControl {
+	if u == nil {
+		return nil
+	}
+	return u.CacheControl
 }
 
 func (u *URLContext) GetType() string {

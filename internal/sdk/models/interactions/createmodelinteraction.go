@@ -27,7 +27,9 @@ import (
 type ModelInteractionCacheControlEnum string
 
 const (
-	ModelInteractionCacheControlEnumOff ModelInteractionCacheControlEnum = "off"
+	ModelInteractionCacheControlEnumAuto     ModelInteractionCacheControlEnum = "auto"
+	ModelInteractionCacheControlEnumExplicit ModelInteractionCacheControlEnum = "explicit"
+	ModelInteractionCacheControlEnumOff      ModelInteractionCacheControlEnum = "off"
 )
 
 func (e ModelInteractionCacheControlEnum) ToPointer() *ModelInteractionCacheControlEnum {
@@ -39,6 +41,10 @@ func (e *ModelInteractionCacheControlEnum) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch v {
+	case "auto":
+		fallthrough
+	case "explicit":
+		fallthrough
 	case "off":
 		*e = ModelInteractionCacheControlEnum(v)
 		return nil

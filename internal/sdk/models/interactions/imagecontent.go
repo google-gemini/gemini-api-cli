@@ -17,8 +17,136 @@
 package interactions
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google-gemini/gemini-api-cli/internal/sdk/sdkinternal/utils"
 )
+
+type ImageContentCacheControlType string
+
+const (
+	ImageContentCacheControlTypeCacheControl ImageContentCacheControlType = "CacheControl"
+	ImageContentCacheControlTypeStr          ImageContentCacheControlType = "str"
+	ImageContentCacheControlTypeUnknown      ImageContentCacheControlType = "Unknown"
+)
+
+// ImageContentCacheControl - Prefix-cache marker placed at the end of this content block. Responses
+// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+type ImageContentCacheControl struct {
+	CacheControl *CacheControl   `queryParam:"inline" union:"member"`
+	Str          *string         `queryParam:"inline" union:"member"`
+	UnknownRaw   json.RawMessage `json:"-" union:"unknown"`
+
+	Type ImageContentCacheControlType
+}
+
+func CreateImageContentCacheControlCacheControl(cacheControl CacheControl) ImageContentCacheControl {
+	typ := ImageContentCacheControlTypeCacheControl
+
+	return ImageContentCacheControl{
+		CacheControl: &cacheControl,
+		Type:         typ,
+	}
+}
+
+func CreateImageContentCacheControlStr(str string) ImageContentCacheControl {
+	typ := ImageContentCacheControlTypeStr
+
+	return ImageContentCacheControl{
+		Str:  &str,
+		Type: typ,
+	}
+}
+
+func CreateImageContentCacheControlUnknown(raw json.RawMessage) ImageContentCacheControl {
+	return ImageContentCacheControl{
+		UnknownRaw: raw,
+		Type:       ImageContentCacheControlTypeUnknown,
+	}
+}
+
+func (u ImageContentCacheControl) GetUnknownRaw() json.RawMessage {
+	return u.UnknownRaw
+}
+
+func (u ImageContentCacheControl) IsUnknown() bool {
+	return u.Type == ImageContentCacheControlTypeUnknown
+}
+
+func (u *ImageContentCacheControl) UnmarshalJSON(data []byte) error {
+	*u = ImageContentCacheControl{}
+
+	var candidates []utils.UnionCandidate
+
+	// Collect all valid candidates
+	var cacheControl CacheControl = CacheControl{}
+	if err := utils.UnmarshalJSON(data, &cacheControl, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ImageContentCacheControlTypeCacheControl,
+			Value: &cacheControl,
+		})
+	}
+
+	var str string = ""
+	if err := utils.UnmarshalJSON(data, &str, "", true, nil); err == nil {
+		candidates = append(candidates, utils.UnionCandidate{
+			Type:  ImageContentCacheControlTypeStr,
+			Value: &str,
+		})
+	}
+
+	if len(candidates) == 0 {
+		if !json.Valid(data) {
+			return fmt.Errorf("could not unmarshal `%s` into any supported union types for ImageContentCacheControl", string(data))
+		}
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ImageContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Pick the best candidate using multi-stage filtering
+	best := utils.PickBestUnionCandidate(candidates, data)
+	if best == nil {
+		u.UnknownRaw = json.RawMessage(data)
+		u.Type = ImageContentCacheControlTypeUnknown
+		return nil
+	}
+
+	// Set the union type and value based on the best candidate
+	u.Type = best.Type.(ImageContentCacheControlType)
+	switch best.Type {
+	case ImageContentCacheControlTypeCacheControl:
+		u.CacheControl = best.Value.(*CacheControl)
+		return nil
+	case ImageContentCacheControlTypeStr:
+		u.Str = best.Value.(*string)
+		return nil
+	}
+
+	if !json.Valid(data) {
+		return fmt.Errorf("could not unmarshal `%s` into any supported union types for ImageContentCacheControl", string(data))
+	}
+	u.UnknownRaw = json.RawMessage(data)
+	u.Type = ImageContentCacheControlTypeUnknown
+	return nil
+}
+
+func (u ImageContentCacheControl) MarshalJSON() ([]byte, error) {
+	if u.CacheControl != nil {
+		return utils.MarshalJSON(u.CacheControl, "", true)
+	}
+
+	if u.Str != nil {
+		return utils.MarshalJSON(u.Str, "", true)
+	}
+
+	if u.UnknownRaw != nil {
+		return json.RawMessage(u.UnknownRaw), nil
+	}
+	return nil, errors.New("could not marshal union type ImageContentCacheControl: all fields are null")
+}
 
 // ImageContentMimeType - The mime type of the image.
 type ImageContentMimeType string
@@ -53,6 +181,9 @@ func (e *ImageContentMimeType) IsExact() bool {
 type ImageContent struct {
 	// Metadata and annotations for this image.
 	Annotations []ImageAnnotation `json:"annotations,omitzero"`
+	// Prefix-cache marker placed at the end of this content block. Responses
+	// serialize inline markers as objects (for example, `{"ttl": "1h"}`).
+	CacheControl *ImageContentCacheControl `json:"cache_control,omitzero"`
 	// The image content.
 	Data *string `json:"data,omitzero"`
 	// The mime type of the image.
@@ -80,6 +211,13 @@ func (i *ImageContent) GetAnnotations() []ImageAnnotation {
 		return nil
 	}
 	return i.Annotations
+}
+
+func (i *ImageContent) GetCacheControl() *ImageContentCacheControl {
+	if i == nil {
+		return nil
+	}
+	return i.CacheControl
 }
 
 func (i *ImageContent) GetData() *string {
