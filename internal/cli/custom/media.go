@@ -753,7 +753,6 @@ func attachInteractionInputs(root *cobra.Command) error {
 		inputs     intentInputs
 	}{
 		{"generate", "prompt", "Prompt to send to the model", intentInputs{media: true, stdin: true, continuationResume: true}},
-		{"image", "prompt", "Description of the image to generate", intentInputs{media: true, stdin: true}},
 		{"video", "prompt", "Scene description for the video to generate", intentInputs{media: true, stdin: true}},
 		{"music", "prompt", "Music prompt", intentInputs{stdin: true, file: true}},
 	}
@@ -765,6 +764,13 @@ func attachInteractionInputs(root *cobra.Command) error {
 		if err := attachIntentInputs(cmd, spec.argName, spec.promptDesc, spec.inputs); err != nil {
 			return fmt.Errorf("%s: %w", spec.name, err)
 		}
+	}
+	imageCmd := findChild(root, "image")
+	if imageCmd == nil {
+		return fmt.Errorf("expected intent command %q to attach inputs to, but it is not registered", "image")
+	}
+	if err := attachImagePorcelain(imageCmd); err != nil {
+		return fmt.Errorf("image: %w", err)
 	}
 
 	agentGroup := findChild(root, "agent")

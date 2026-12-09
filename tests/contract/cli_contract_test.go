@@ -163,7 +163,7 @@ func TestImageArtifactOutput(t *testing.T) {
 	if err := json.Unmarshal(<-requests, &sent); err != nil {
 		t.Fatalf("request body is not JSON: %v", err)
 	}
-	if sent.Model != "gemini-nano-banana-2.1" || sent.ResponseFormat.Type != "image" {
+	if sent.Model != "gemini-nano-banana-3" || sent.ResponseFormat.Type != "image" {
 		t.Errorf("request presets = %+v, want image model + image response format", sent)
 	}
 
@@ -242,7 +242,7 @@ func TestImageArtifactOutput(t *testing.T) {
 	if result.err != nil {
 		t.Fatalf("image --dry-run failed: %v\nstderr: %s", result.err, result.stderr)
 	}
-	if !strings.Contains(result.stderr, "[DRY-RUN]") || !strings.Contains(result.stderr, "gemini-nano-banana-2.1") {
+	if !strings.Contains(result.stderr, "[DRY-RUN]") || !strings.Contains(result.stderr, "gemini-nano-banana-3") {
 		t.Errorf("dry-run preview missing:\n%s", result.stderr)
 	}
 	if entries, _ := os.ReadDir(dryDir); len(entries) != 0 {
@@ -271,7 +271,7 @@ func TestImageConversationalEditingAndOutputFormat(t *testing.T) {
 		requests <- b
 		turn++
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"id":"int-turn-%d","object":"interaction","status":"completed","model":"gemini-nano-banana-2.1",`+
+		fmt.Fprintf(w, `{"id":"int-turn-%d","object":"interaction","status":"completed","model":"gemini-nano-banana-3",`+
 			`"steps":[{"type":"model_output","content":[{"type":"image","data":"%s","mime_type":"image/png"}]}]}`, turn, pngB64)
 	}))
 	defer server.Close()
@@ -318,7 +318,7 @@ func TestImageConversationalEditingAndOutputFormat(t *testing.T) {
 	if err := json.Unmarshal(<-requests, &sent1); err != nil {
 		t.Fatalf("turn 1 request body is not JSON: %v", err)
 	}
-	if sent1.Model != "gemini-nano-banana-2.1" || sent1.Input != "product shot, white bg" || sent1.Stream == nil || *sent1.Stream {
+	if sent1.Model != "gemini-nano-banana-3" || sent1.Input != "product shot, white bg" || sent1.Stream == nil || *sent1.Stream {
 		t.Errorf("turn 1 top-level fields = %+v", sent1)
 	}
 	if sent1.ResponseFormat.Type != "image" ||

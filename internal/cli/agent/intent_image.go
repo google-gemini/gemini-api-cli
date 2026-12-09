@@ -32,16 +32,16 @@ import (
 func InitIntentImage(parent *cobra.Command) error {
 	cmd := &cobra.Command{
 		Use:     "image [prompt]",
-		Short:   "Generate or edit images (gemini-nano-banana-2.1)",
-		Long:    "Generate an image from a text prompt via the Interactions API (image response\nmodality) and write it to a file; stdout carries the file path (--out to choose\nthe file or directory; --raw-response for the API response). To edit an image\nconversationally, pass the prior turn's ID as --previous-interaction-id.\n\nArguments:\n  <prompt>  Image prompt",
-		Example: "  gemini-api image \"make the sky stormy\" --previous-interaction-id v1_ChdPU0F4YWFtNkFwS2kxZThQZ05lbXdROBIXT1NBeGFhbTZBcEtpMWU4UGdOZW13UTg\n  gemini-api image \"a lighthouse at sunset\"\n  gemini-api image \"product shot, white bg\" --aspect-ratio 16:9 --image-size 2K --out shots/hero.jpg",
+		Short:   "Generate or edit images (gemini-nano-banana-3)",
+		Long:    "Generate, edit, decompose, or upscale images and write all returned files (--out sets file/dir; --raw-response prints API JSON).\n\nArguments:\n  <prompt>  Image prompt (omit for --task upscale)",
+		Example: "  gemini-api image \"make the sky stormy\" --previous-interaction-id v1_ChdPU0F4YWFtNkFwS2kxZThQZ05lbXdROBIXT1NBeGFhbTZBcEtpMWU4UGdOZW13UTg\n  gemini-api image \"watercolor monstera leaf sticker\" --background transparent",
 		Args:    cobra.ArbitraryArgs,
 		RunE:    runIntentImageCmd,
 		Annotations: map[string]string{
 			"speakeasy_operation":            "CreateInteraction",
 			flagutil.AnnotationWholeBodyFlag: "body",
 			"speakeasy_strict_body_keys":     "true",
-			"speakeasy_help_defaults":        "model gemini-nano-banana-2.1 · output ./gemini-image-{timestamp}-{rand}.{ext}",
+			"speakeasy_help_defaults":        "model gemini-nano-banana-3 · output ./gemini-image-{timestamp}-{rand}.{ext}",
 			"speakeasy_help_learn":           "https://aistudio.google.com/docs/image-generation",
 			"speakeasy_help_escalate":        "full request control via gemini-api agent run",
 			"speakeasy_artifact":             "{\"pointer\":[{\"field\":\"steps\"},{\"wild\":true},{\"field\":\"content\"},{\"wild\":true}],\"kind\":\"image\",\"defaultPath\":\"gemini-image-{timestamp}-{rand}.{ext}\"}",
@@ -65,21 +65,30 @@ func InitIntentImage(parent *cobra.Command) error {
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("image-size", "", "", "Size of the output image (e.g. 512, 1K, 2K, 4K, ...)")
-	flagutil.MarkRequestInput(cmd, "image-size")
-	_ = flagutil.AnnotatePromptFlag(cmd, "image-size", flagutil.PromptFlagSpec{
+	cmd.Flags().StringP("background", "", "", "Background transparency mode (e.g. auto, transparent, opaque)")
+	flagutil.MarkRequestInput(cmd, "background")
+	_ = flagutil.AnnotatePromptFlag(cmd, "background", flagutil.PromptFlagSpec{
 		Required: false,
 		Kind:     "string",
 		Order:    1,
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("model", "m", "", "Override the image model (e.g. gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image, nano-banana-pro-preview, default: gemini-nano-banana-2.1)")
+	cmd.Flags().StringP("image-size", "", "", "Size of the output image (e.g. 512, 1K, 2K, 4K, ...)")
+	flagutil.MarkRequestInput(cmd, "image-size")
+	_ = flagutil.AnnotatePromptFlag(cmd, "image-size", flagutil.PromptFlagSpec{
+		Required: false,
+		Kind:     "string",
+		Order:    2,
+
+		BodySources: []string{"body"},
+	})
+	cmd.Flags().StringP("model", "m", "", "Override the image model (e.g. gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image, nano-banana-pro-preview, default: gemini-nano-banana-3)")
 	flagutil.MarkRequestInput(cmd, "model")
 	_ = flagutil.AnnotatePromptFlag(cmd, "model", flagutil.PromptFlagSpec{
 		Required: false,
 		Kind:     "string",
-		Order:    2,
+		Order:    3,
 
 		BodySources: []string{"body"},
 	})
@@ -88,23 +97,23 @@ func InitIntentImage(parent *cobra.Command) error {
 	_ = flagutil.AnnotatePromptFlag(cmd, "output-mime-type", flagutil.PromptFlagSpec{
 		Required: false,
 		Kind:     "string",
-		Order:    3,
+		Order:    4,
 
 		BodySources: []string{"body"},
 	})
-	cmd.Flags().StringP("previous-interaction-id", "", "", "Continue from an earlier interaction, editing the image it produced")
+	cmd.Flags().StringP("previous-interaction-id", "", "", "Continue from an earlier interaction, editing or upscaling its image")
 	flagutil.MarkRequestInput(cmd, "previous-interaction-id")
 	_ = flagutil.AnnotatePromptFlag(cmd, "previous-interaction-id", flagutil.PromptFlagSpec{
 		Required: false,
 		Kind:     "string",
-		Order:    4,
+		Order:    5,
 
 		BodySources: []string{"body"},
 	})
 	if err := interactive.Declare(cmd, interactive.CommandSpec{Args: []interactive.ArgSpec{
 		{
-			Name: "prompt", Summary: "Image prompt",
-			Required: true, Variadic: true,
+			Name: "prompt", Summary: "Image prompt (omit for --task upscale)",
+			Required: false, Variadic: true,
 			BodyKey:     "input",
 			SatisfiedBy: []string{"body"},
 		},
@@ -132,7 +141,7 @@ func InitIntentImage(parent *cobra.Command) error {
 var intentImagePreset = flagutil.PresetMerge{
 	Command: "image",
 	Variant: "ModelInteraction",
-	Preset:  "{\"model\":\"gemini-nano-banana-2.1\",\"response_format\":{\"type\":\"image\"},\"stream\":false}",
+	Preset:  "{\"model\":\"gemini-nano-banana-3\",\"response_format\":{\"type\":\"image\"},\"stream\":false}",
 	Foreign: []string{"agent"},
 	Nested: map[string]flagutil.PresetMergePoint{
 		"/response_format": {Key: "type", Values: []string{"\"image\""}},
@@ -186,6 +195,12 @@ func runIntentImageCmd(cmd *cobra.Command, args []string) error {
 				return flagutil.WithCLIValidation(err)
 			}
 		}
+		if flagutil.FlagChanged(cmd, "background") {
+			v, _ := flagutil.GetStringFlag(cmd, "background")
+			if err := intentImagePreset.MergeNestedInput(cmd, suppliedBodyFlag, []string{"response_format", "background"}, "--background", v); err != nil {
+				return flagutil.WithCLIValidation(err)
+			}
+		}
 		if flagutil.FlagChanged(cmd, "image-size") {
 			v, _ := flagutil.GetStringFlag(cmd, "image-size")
 			if err := intentImagePreset.MergeNestedInput(cmd, suppliedBodyFlag, []string{"response_format", "image_size"}, "--image-size", v); err != nil {
@@ -211,16 +226,10 @@ func runIntentImageCmd(cmd *cobra.Command, args []string) error {
 			}
 		}
 	}
-	if len(args) == 0 && !bodySupplied && !flagutil.FlagChanged(cmd, "body") && !flagutil.FlagChanged(cmd, "aspect-ratio") && !flagutil.FlagChanged(cmd, "image-size") && !flagutil.FlagChanged(cmd, "model") && !flagutil.FlagChanged(cmd, "output-mime-type") && !flagutil.FlagChanged(cmd, "previous-interaction-id") {
-		return output.UsageHelpError(cmd, fmt.Errorf("%s", "missing required argument <prompt> (or pass a full request with --body)"))
-	}
 	if !bodySupplied {
 		body := map[string]any{}
 		if err := json.Unmarshal([]byte(intentImagePreset.Preset), &body); err != nil {
 			return err
-		}
-		if len(args) == 0 {
-			return flagutil.WithCLIValidation(fmt.Errorf("missing required argument (or pass a full request with --body)"))
 		}
 		if len(args) > 0 {
 			body["input"] = strings.Join(args, " ")
@@ -228,6 +237,10 @@ func runIntentImageCmd(cmd *cobra.Command, args []string) error {
 		if flagutil.FlagChanged(cmd, "aspect-ratio") {
 			v, _ := flagutil.GetStringFlag(cmd, "aspect-ratio")
 			flagutil.SetBodyPath(body, []string{"response_format", "aspect_ratio"}, v)
+		}
+		if flagutil.FlagChanged(cmd, "background") {
+			v, _ := flagutil.GetStringFlag(cmd, "background")
+			flagutil.SetBodyPath(body, []string{"response_format", "background"}, v)
 		}
 		if flagutil.FlagChanged(cmd, "image-size") {
 			v, _ := flagutil.GetStringFlag(cmd, "image-size")
@@ -270,13 +283,6 @@ func runIntentImageCmd(cmd *cobra.Command, args []string) error {
 			if err := flagutil.MergePresetStdinBody(cmd, intentImagePreset); err != nil {
 				return err
 			}
-		}
-	}
-	if bodySupplied {
-		if err := flagutil.RequireBodyInputs(cmd, suppliedBodyFlag, []flagutil.RequiredBodyInput{
-			{Path: []string{"input"}, Source: "the <prompt> argument"},
-		}); err != nil {
-			return err
 		}
 	}
 	return runRunCmd(cmd, nil)

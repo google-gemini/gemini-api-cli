@@ -131,7 +131,7 @@ Run `gemini-api --help` to see all top-level commands, or `gemini-api <command> 
 | Category | Command | Subcommands / Key Flags | Description & default model |
 |---|---|---|---|
 | **Create** | `gemini-api generate` | `-m`, `-i/--input`, `--stdin`, `--system`, `--stream=false`, `--body` | Text and multimodal generation (`gemini-4-neon`) |
-| | `gemini-api image` | `-m`, `-i/--input`, `--stdin`, `--out`, `--body` | Generate or edit images (`gemini-nano-banana-2.1`) |
+| | `gemini-api image` | `-m`, `-i/--input`, `--input-resolution`, `--mask`, `--background`, `--task`, `--image-size` *(1K..8K or WxH)*, `--aspect-ratio`, `--output-mime-type`, `--thinking-level`, `--search`, `--stdin`, `--out`, `--body` | Generate, edit, decompose, or upscale images (`gemini-nano-banana-3`) |
 | | `gemini-api tts` | `-f/--file`, `--stdin`, `--voice`, `--voice-prompt`, `--style`, `--multi-speaker`, `--out` | Text-to-speech audio generation (`gemini-3.8-flash-tts`) |
 | | `gemini-api music` | `-m`, `-f/--file`, `--stdin`, `--out`, `--body` | Music generation (`lyria-3.5`) |
 | | `gemini-api video` | `-m`, `-i/--input`, `--stdin`, `--async`, `--out`, `--body` | Conversational video generation and editing (`gemini-omni-1.2-flash`) |
@@ -277,17 +277,18 @@ First, inspect the schema for `image`:
 gemini-api image --schema > image-schema.json
 ```
 
-Next, create `hero-image.json` to select `gemini-nano-banana-2.1`, request a `16:9` image at `2K` size (`image_size`: `"512"`, `"1K"`, `"2K"`, or `"4K"`), and disable server-side interaction storage (`"store": false`):
+Next, create `hero-image.json` to select `gemini-nano-banana-3`, request a `16:9` PNG image at `2K` size (`image_size`: `"1K"`, `"2K"`, `"4K"`, or `"8K"`; `background`: `"auto"`, `"transparent"`, or `"opaque"`), and disable server-side interaction storage (`"store": false`):
 
 ```bash
 cat > hero-image.json <<'JSON'
 {
-  "model": "gemini-nano-banana-2.1",
+  "model": "gemini-nano-banana-3",
   "input": "A friendly robot mascot in a sunlit workshop, composed on the right with uncluttered space on the left for a landing page headline. No text or watermark.",
   "response_format": {
     "type": "image",
     "aspect_ratio": "16:9",
-    "image_size": "2K"
+    "image_size": "2K",
+    "mime_type": "image/png"
   },
   "store": false,
   "stream": false
@@ -315,7 +316,7 @@ With `--output-format json`, the CLI writes the image to disk and returns struct
 }
 ```
 
-`--out` controls the local file destination; `response_format` controls what the model generates (pass `--raw-response` instead of `--out` if you want the full raw API response envelope). The same `--schema` to `--body` workflow applies to `gemini-api agent run` and other commands when configuring `system_instruction`, `tools`, structured JSON `response_format.schema`, or stateful multi-turn continuations via `previous_interaction_id`:
+`--out` controls the local file destination; `response_format` controls what the model generates (pass `--raw-response` instead of `--out` if you want the full raw API response envelope). When `image` returns multiple outputs—such as decomposed layers, multi-object cutouts, multi-image `--task upscale`, or `--task svg_layering` (`<stem>.svg` plus `<stem>-preview.<ext>`)—it writes every file in order, prints one path per line, and includes `paths`, `artifacts`, and `count` in the structured envelope (with `path` pointing to the first/primary file, and optional `citations`/`text` when Search grounding or interleaved text is returned). The same `--schema` to `--body` workflow applies to `gemini-api agent run` and other commands when configuring `system_instruction`, `tools`, structured JSON `response_format.schema`, or stateful multi-turn continuations via `previous_interaction_id`:
 
 <!-- readme-examples: skip (uses shell variable from previous turn) -->
 ```bash

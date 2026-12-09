@@ -84,7 +84,8 @@ func newModelsCatalogCmd() *cobra.Command {
 				{"value": "gemini-3-pro-image", "description": "Gemini 3 Pro Image", "default": false, "group": "Image"},
 				{"value": "nano-banana-pro-preview", "description": "Gemini 3 Pro Image Preview", "default": false, "group": "Image"},
 				{"value": "gemini-3.1-flash-image", "description": "Gemini 3.1 Flash Image.", "default": false, "group": "Image"},
-				{"value": "gemini-nano-banana-2.1", "description": "Gemini Nano Banana 2.1.", "default": false, "default_for": []string{"image"}, "group": "Image"},
+				{"value": "gemini-nano-banana-2.1", "description": "Gemini Nano Banana 2.1.", "default": false, "group": "Image"},
+				{"value": "gemini-nano-banana-3", "description": "Gemini Nano Banana 3 - Image generation and editing with native alpha transparency, layer decomposition, object segmentation, direct upsampling, and up to 8K resolution.", "default": false, "default_for": []string{"image"}, "group": "Image"},
 				{"value": "gemini-3.1-flash-tts-preview", "description": "Gemini 3.1 Flash TTS: Powerful, low-latency speech generation. Enjoy natural outputs, steerable prompts, and new expressive audio tags for precise narration control.", "default": false, "group": "Speech"},
 				{"value": "gemini-3.8-flash-tts", "description": "Gemini 3.8 Flash TTS - Flagship TTS model for Voice Design and dual-speaker screenplay control. Prompt custom vocal personas, direct line-by-line delivery, and add vocal bursts.", "default": false, "group": "Speech"},
 				{"value": "gemini-3.8-flash-lite-tts", "description": "Gemini 3.8 Flash Lite TTS - High-speed and cost-efficient, ideal for rapid dubbing, media localization, and high-throughput voice agents. Direct replacement for gemini-3.1-flash-tts-preview.", "default": false, "group": "Speech"},
@@ -133,7 +134,8 @@ func newModelsCatalogCmd() *cobra.Command {
 			fmt.Fprintf(out, "  %-42s %s\n", "gemini-3-pro-image", "Gemini 3 Pro Image")
 			fmt.Fprintf(out, "  %-42s %s\n", "nano-banana-pro-preview", "Gemini 3 Pro Image Preview")
 			fmt.Fprintf(out, "  %-42s %s\n", "gemini-3.1-flash-image", "Gemini 3.1 Flash Image.")
-			fmt.Fprintf(out, "  %-42s %s\n", "gemini-nano-banana-2.1 (default: image)", "Gemini Nano Banana 2.1.")
+			fmt.Fprintf(out, "  %-42s %s\n", "gemini-nano-banana-2.1", "Gemini Nano Banana 2.1.")
+			fmt.Fprintf(out, "  %-42s %s\n", "gemini-nano-banana-3 (default: image)", "Gemini Nano Banana 3 - Image generation and editing with native alpha transparency, layer decomposition, object segmentation, direct upsampling, and up to 8K resolution.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "Speech:")
 			fmt.Fprintf(out, "  %-42s %s\n", "gemini-3.1-flash-tts-preview", "Gemini 3.1 Flash TTS: Powerful, low-latency speech generation. Enjoy natural outputs, steerable prompts, and new expressive audio tags for precise narration control.")
