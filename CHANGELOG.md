@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.6.0...v0.7.0) (2026-12-09)
+
+
+### Features
+
+* Add image config, metadata, and citation fields to Interactions API ([1b8c37b](https://github.com/google-gemini/gemini-api-cli/commit/1b8c37bfec47fa60a6eb9f8a2a1a5792046db970))
+* Add language_code to AudioTranscription and WordInfo ([eed5a1a](https://github.com/google-gemini/gemini-api-cli/commit/eed5a1a56c9ba9e0ad600fa1c0031f692b535d13))
+* **cli:** add `gemini-api decide` for the Decisions API (`POST /v1beta/decisions`) ([fc0084d](https://github.com/google-gemini/gemini-api-cli/commit/fc0084dc514288e563b5a068ade3bc264e8c30a4))
+* **cli:** guide API key setup in auth login and add Free Tier/billing error hints ([d0e4617](https://github.com/google-gemini/gemini-api-cli/commit/d0e46172b769209c6b54e4d0662216c875c9a04f))
+* **cli:** make `gemini-nano-banana-3` the default image model and add transparency, masking, tasks, exact pixel sizes, input resolution, and multi-image output ([d2a695d](https://github.com/google-gemini/gemini-api-cli/commit/d2a695d8311b07dd8d02adb920c32dc8a5bbfa13))
+* **interactions:** add request-level cache_control (mode = off) support ([2ba8c6f](https://github.com/google-gemini/gemini-api-cli/commit/2ba8c6f798da3177aae16005e510f4ed8d9230fd))
+
 ## [0.6.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.5.1...v0.6.0) (2026-12-03)
 
 
