@@ -1817,3 +1817,130 @@ func TestUnknownSubcommandHonoursDisableSuggestions(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyBillingAndQuotaErrors(t *testing.T) {
+	cases := []struct {
+		name           string
+		status         int
+		body           string
+		wantType       ErrorType
+		wantHintSubstr string
+		forbidHint     []string
+	}{
+		{
+			name:           "HTTP 402 bare payment required",
+			status:         http.StatusPaymentRequired,
+			body:           `{"error":{"code":402,"message":"Payment required."}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "billing",
+			forbidHint:     []string{"--debug", "retry after a delay"},
+		},
+		{
+			name:           "HTTP 402 prepay depleted with RESOURCE_EXHAUSTED status",
+			status:         http.StatusPaymentRequired,
+			body:           `{"error":{"code":402,"message":"Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing.","status":"RESOURCE_EXHAUSTED"}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "billing",
+			forbidHint:     []string{"retry after a delay", "backoff"},
+		},
+		{
+			name:           "HTTP 429 zero-quota message limit 0",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"Rate limit exceeded for model gemini-2.5-pro (limit: 0 requests per minute on Free Tier). Please upgrade your tier at https://ai.dev/rate-limit.","status":"RESOURCE_EXHAUSTED"}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "quota limit of 0",
+			forbidHint:     []string{"Back off and retry", "Wait and retry with backoff", "retry after a delay"},
+		},
+		{
+			name:           "HTTP 429 zero-quota QuotaFailure explicit zero quotaValue",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","quotaValue":"0"}]}]}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "paid",
+			forbidHint:     []string{"Back off and retry", "Wait and retry with backoff", "retry after a delay"},
+		},
+		{
+			name:           "HTTP 429 FreeTier QuotaFailure with omitted quotaValue and no limit 0 stays rate_limit_error",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}}`,
+			wantType:       ErrorTypeRateLimit,
+			wantHintSubstr: "retry",
+			forbidHint:     []string{"quota limit of 0", "Enable billing"},
+		},
+		{
+			name:           "HTTP 429 FreeTier QuotaFailure with omitted quotaValue and message limit 0 is billing_disabled",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"You exceeded your current quota (limit: 0 requests per day on Free Tier).","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "quota limit of 0",
+			forbidHint:     []string{"Back off and retry", "Wait and retry with backoff", "retry after a delay"},
+		},
+		{
+			name:           "HTTP 429 transient rate limit with positive quotaValue stays rate_limit_error",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"Rate limit exceeded (limit: 15 requests per minute on Free Tier). Please retry later.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaMetric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","quotaValue":"15"}]}]}}`,
+			wantType:       ErrorTypeRateLimit,
+			wantHintSubstr: "retry",
+			forbidHint:     []string{"quota limit of 0", "Enable billing"},
+		},
+		{
+			name:           "HTTP 429 transient rate limit with fractional limit 0.5 stays rate_limit_error",
+			status:         http.StatusTooManyRequests,
+			body:           `{"error":{"code":429,"message":"Rate limit exceeded (limit: 0.5 requests per second).","status":"RESOURCE_EXHAUSTED"}}`,
+			wantType:       ErrorTypeRateLimit,
+			wantHintSubstr: "retry",
+			forbidHint:     []string{"quota limit of 0"},
+		},
+		{
+			name:           "HTTP 400 FAILED_PRECONDITION billing error without ErrorInfo",
+			status:         http.StatusBadRequest,
+			body:           `{"error":{"code":400,"message":"Billing must be enabled for this project.","status":"FAILED_PRECONDITION"}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "billing",
+			forbidHint:     []string{"--dry-run", "check parameters"},
+		},
+		{
+			name:           "HTTP 400 INVALID_ARGUMENT billed users error without ErrorInfo",
+			status:         http.StatusBadRequest,
+			body:           `{"error":{"code":400,"message":"Imagen API is only accessible to billed users at this time.","status":"INVALID_ARGUMENT"}}`,
+			wantType:       ErrorTypeBillingDisabled,
+			wantHintSubstr: "billing",
+			forbidHint:     []string{"--dry-run", "check parameters"},
+		},
+		{
+			name:           "HTTP 400 FAILED_PRECONDITION non-billing location error stays validation_error",
+			status:         http.StatusBadRequest,
+			body:           `{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}`,
+			wantType:       ErrorTypeValidation,
+			wantHintSubstr: "--dry-run",
+			forbidHint:     []string{"Enable billing"},
+		},
+		{
+			name:           "HTTP 400 INVALID_ARGUMENT normal validation error stays validation_error",
+			status:         http.StatusBadRequest,
+			body:           `{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \"billing_tier\": Cannot find field.","status":"INVALID_ARGUMENT"}}`,
+			wantType:       ErrorTypeValidation,
+			wantHintSubstr: "--dry-run",
+			forbidHint:     []string{"Enable billing"},
+		},
+	}
+
+	cmd := &cobra.Command{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Classify(cmd, &pollAPIError{StatusCode: tc.status, Body: tc.body})
+			if got.Type != tc.wantType {
+				t.Fatalf("Classify() Type = %q, want %q (hints: %v)", got.Type, tc.wantType, got.Hints)
+			}
+			joined := strings.Join(got.Hints, "\n")
+			if tc.wantHintSubstr != "" && !strings.Contains(strings.ToLower(joined), strings.ToLower(tc.wantHintSubstr)) {
+				t.Errorf("Classify() Hints = %v, want substring %q", got.Hints, tc.wantHintSubstr)
+			}
+			for _, forbidden := range tc.forbidHint {
+				if strings.Contains(joined, forbidden) {
+					t.Errorf("Classify() Hints = %v, contains forbidden substring %q", got.Hints, forbidden)
+				}
+			}
+		})
+	}
+}

@@ -112,6 +112,12 @@ var errorProbes = []errorProbe{
 					"Verify your project in Google AI Studio (https://aistudio.google.com/api-keys or the verification link in the error message) to use the Free Tier, or enable billing at https://aistudio.google.com/spend",
 				},
 			},
+			"PAYMENT_REQUIRED": {
+				Type: ErrorType("billing_disabled"),
+				Hints: []string{
+					"Payment is required or prepaid credits are depleted for the project that owns this key (this is not a credential problem). Add credits or enable billing at https://aistudio.google.com/billing, or use a key from a billed project",
+				},
+			},
 			"QUOTA_EXCEEDED": {
 				Type: ErrorType("rate_limit_error"),
 				Hints: []string{
@@ -179,7 +185,7 @@ var declaredTypeHints = map[ErrorType][]string{
 		"AI agents: API keys must be created by the user in Google AI Studio; access tokens come from the user's own Google sign-in. Stop and ask the user to run \"gemini-api auth login\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed",
 	},
 	ErrorType("billing_disabled"): {
-		"Billing is disabled for the calling account or project — enable billing (this is not a credential problem)",
+		"Billing is required, disabled, or prepaid credits are depleted for the project that owns this key (this is not a credential problem). Enable billing or add credits at https://aistudio.google.com/billing, or use an API key from a billed project",
 	},
 	ErrorType("not_found"): {
 		"Check the resource name (models are \"gemini-…\"; files are \"files/<id>\"; agents and interactions have distinct ids). \"gemini-api models\" lists the curated models",
