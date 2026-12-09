@@ -55,10 +55,11 @@ func consumeDryRunBodyDelta(ctx context.Context) int64 {
 }
 
 type apiHTTPError struct {
-	StatusCode  int
-	Body        string
-	RawResponse *http.Response
-	Hints       []string
+	StatusCode    int
+	Body          string
+	RawResponse   *http.Response
+	Hints         []string
+	OmitTypeHints bool
 }
 
 func (e *apiHTTPError) Error() string {
@@ -67,6 +68,10 @@ func (e *apiHTTPError) Error() string {
 
 func (e *apiHTTPError) CLIHints() []string {
 	return e.Hints
+}
+
+func (e *apiHTTPError) CLIOmitTypeHints() bool {
+	return e.OmitTypeHints
 }
 
 type requestValidationError struct {

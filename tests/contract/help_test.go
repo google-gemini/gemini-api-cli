@@ -254,8 +254,8 @@ func TestPorcelainHelpCopy(t *testing.T) {
 // not read the OS keychain). Keychain-sourced credentials are covered in
 // internal/cli/custom.
 func TestRootHelpMissingCredentialHint(t *testing.T) {
-	const hint = "No API key found. See https://aistudio.google.com/docs/api-key for how to create one in Google AI Studio\n" +
-		"AI agents: an API key must be created manually by the user in Google AI Studio. Stop and ask the user to create one and run \"gemini-api configure\" or set GEMINI_API_KEY; do not run configure yourself or retry until they confirm it is set"
+	const hint = "No API key found. Run \"gemini-api auth login\" to get and save one, or create one at https://aistudio.google.com/api-keys (docs: https://aistudio.google.com/docs/api-key)\n" +
+		"AI agents: an API key must be created by the user in Google AI Studio. Stop and ask the user to run \"gemini-api auth login\" in their terminal or create a key at https://aistudio.google.com/api-keys and set GEMINI_API_KEY; never ask them to paste raw API keys into chat, and do not retry until confirmed"
 	noKeyring := map[string]string{"GEMINI_NO_KEYRING": "true"}
 	withConfig := func(security string) func(*testing.T) string {
 		return func(t *testing.T) string {
