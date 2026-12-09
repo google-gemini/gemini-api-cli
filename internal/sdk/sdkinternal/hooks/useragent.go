@@ -23,7 +23,7 @@ import (
 )
 
 // Version is the release version of the Gemini API CLI, updated by release-please.
-const Version = "0.6.0" // x-release-please-version
+const Version = "0.7.0" // x-release-please-version
 
 // UserAgent formats the CLI User-Agent string following the google-genai
 // client convention: {product}/{version} gl-{lang}/{runtime},
