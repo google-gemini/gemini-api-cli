@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1511,6 +1513,110 @@ func TestImageReviewRegressions(t *testing.T) {
 		}
 		if got, err := os.ReadFile(origTarget); err != nil || string(got) != "symlinked-original" {
 			t.Errorf("orig.png = %q err=%v, want symlinked-original", string(got), err)
+		}
+	})
+
+	t.Run("multi-image-respects-umask-and-preserves-existing-file-mode", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX umask and permission bits do not apply on Windows")
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"id":"int-perm","status":"completed","steps":[{"type":"model_output","content":[`+
+				`{"type":"image","mime_type":"image/png","data":%q},`+
+				`{"type":"image","mime_type":"image/png","data":%q}]}]}`, testPNG1B64, testPNG2B64)
+		}))
+		defer server.Close()
+
+		runWithUmask := func(umask, workDir string, cliArgs ...string) string {
+			t.Helper()
+			script := fmt.Sprintf(`umask %s && exec "$0" "$@"`, umask)
+			cmdArgs := append([]string{"-c", script, cliBinary}, cliArgs...)
+			cmd := exec.Command("sh", cmdArgs...)
+			cmd.Dir = workDir
+			cmd.Env = isolatedEnv(t.TempDir(), nil)
+			var stdout, stderr strings.Builder
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("umask %s run failed: %v\nstderr: %s", umask, err, stderr.String())
+			}
+			return stdout.String()
+		}
+
+		// 1. Restrictive umask 0077: both default directory outputs (commitFreshImageBatch)
+		//    and explicit new stems (commitExplicitImageBatch) stay owner-only 0600.
+		freshDir, _ := filepath.EvalSymlinks(t.TempDir())
+		freshOut := runWithUmask("0077", freshDir, append(plainArgs(server.URL), "image", "split")...)
+		freshPaths := strings.Split(strings.TrimSpace(freshOut), "\n")
+		if len(freshPaths) != 2 {
+			t.Fatalf("fresh paths = %v, want 2", freshPaths)
+		}
+		for _, p := range freshPaths {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("stat %s: %v", p, err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("umask 0077 fresh %s mode = %04o, want 0600", filepath.Base(p), got)
+			}
+		}
+
+		explicitPrivateDir, _ := filepath.EvalSymlinks(t.TempDir())
+		privOut := runWithUmask("0077", explicitPrivateDir,
+			append(plainArgs(server.URL), "image", "split", "--out", filepath.Join(explicitPrivateDir, "cut.png"))...)
+		for _, p := range strings.Split(strings.TrimSpace(privOut), "\n") {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("stat %s: %v", p, err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("umask 0077 explicit %s mode = %04o, want 0600", filepath.Base(p), got)
+			}
+		}
+
+		// 2. Standard umask 0022: overwriting an existing 0600 file preserves 0600,
+		//    while a newly created sibling in the same batch gets 0644 (0644 &^ 0022).
+		mixDir, _ := filepath.EvalSymlinks(t.TempDir())
+		existing1 := filepath.Join(mixDir, "layer-1.png")
+		new2 := filepath.Join(mixDir, "layer-2.png")
+		if err := os.WriteFile(existing1, []byte("private-prior"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(existing1, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runWithUmask("0022", mixDir,
+			append(plainArgs(server.URL), "image", "split", "--out", filepath.Join(mixDir, "layer.png"))...)
+		info1, err := os.Stat(existing1)
+		if err != nil {
+			t.Fatalf("stat layer-1.png: %v", err)
+		}
+		if got := info1.Mode().Perm(); got != 0o600 {
+			t.Errorf("overwritten 0600 layer-1.png mode = %04o, want 0600", got)
+		}
+		if data1, _ := os.ReadFile(existing1); len(data1) != 69 {
+			t.Errorf("overwritten layer-1.png len = %d, want 69", len(data1))
+		}
+		info2, err := os.Stat(new2)
+		if err != nil {
+			t.Fatalf("stat layer-2.png: %v", err)
+		}
+		if got := info2.Mode().Perm(); got != 0o644 {
+			t.Errorf("umask 0022 new layer-2.png mode = %04o, want 0644", got)
+		}
+
+		// 3. Standard umask 0027: fresh files get 0640.
+		grpDir, _ := filepath.EvalSymlinks(t.TempDir())
+		grpOut := runWithUmask("0027", grpDir, append(plainArgs(server.URL), "image", "split")...)
+		for _, p := range strings.Split(strings.TrimSpace(grpOut), "\n") {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("stat %s: %v", p, err)
+			}
+			if got := info.Mode().Perm(); got != 0o640 {
+				t.Errorf("umask 0027 fresh %s mode = %04o, want 0640", filepath.Base(p), got)
+			}
 		}
 	})
 }
