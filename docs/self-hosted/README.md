@@ -158,7 +158,7 @@ tool name aliases) to Gemini API agents out of the box:
 Category                  | Tool Name (Aliases)                                                                                               | Confinement Behavior
 :------------------------ | :---------------------------------------------------------------------------------------------------------------- | :-------------------
 **Shell Execution**       | `execute_bash` (`run_command`, `run_shell_command`, `bash`, `shell`)                                              | Starts in `--workdir` (`--command-timeout`, max 4 MiB output, scrubbed OS env allowlist). Can be disabled via `--disable-bash`. **Requires OS/container/VM isolation.**
-**File Reading & Search** | `view_file` (`read_file`), `list_dir` (`read_dir`, `list_directory`), `grep_search`, `find_by_name` (`find_file`) | Strictly confined to `--root-dir` via `os.Root` (blocks `..` traversal and symlinks escaping `--root-dir`).
+**File Reading & Search** | `view_file` (`read_file`), `list_dir` (`read_dir`, `list_directory`), `grep_search`, `find_by_name` (`find_file`) | Strictly confined to `--root-dir` via `os.Root` (blocks `..` traversal and symlinks escaping `--root-dir`); `grep_search` skips binary files containing NUL bytes and caps each scanned line at 64 KiB.
 **File Mutation**         | `write_to_file` (`write_file`), `replace_file_content` (`edit_file`)                                              | Strictly confined to `--root-dir` via `os.Root` (blocks `..` traversal and symlinks escaping `--root-dir`).
 <!-- mdformat on -->
 

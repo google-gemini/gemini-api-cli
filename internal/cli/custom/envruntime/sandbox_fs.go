@@ -16,6 +16,7 @@ package envruntime
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ import (
 )
 
 const (
-	// MaxReadFileBytes caps full-file and single-call range reads at 4 MiB unless UnlimitedRead is set.
+	// MaxReadFileBytes caps full-file and single-call range reads at 4 MiB unless UnlimitedRead or MaxReadBytes is set.
 	MaxReadFileBytes = 4 * 1024 * 1024
 
 	// MaxGrepMatches bounds grep_search match count per call when bounded reads are enabled.
@@ -40,7 +41,14 @@ const (
 
 	// MaxFindFiles bounds find_by_name results per call when bounded reads are enabled.
 	MaxFindFiles = 5000
+
+	readChunkBytes   = 64 * 1024
+	maxPreallocBytes = 32 * 1024 * 1024
+	binarySniffBytes = 8 * 1024
 )
+
+// ErrFileTooLarge indicates that a file or line range exceeds the configured in-memory read limit.
+var ErrFileTooLarge = errors.New("file exceeds maximum read size")
 
 var errSearchTruncated = errors.New("search results truncated")
 
@@ -171,10 +179,17 @@ type FileMetadata struct {
 
 // SandboxFSConfig configures a SandboxFS instance.
 type SandboxFSConfig struct {
-	RootDir       string
-	WorkDir       string
-	Mode          ConfinementMode
+	RootDir string
+	WorkDir string
+	Mode    ConfinementMode
+	// UnlimitedRead disables MaxReadFileBytes and default search caps (MaxGrepMatches,
+	// MaxGrepOutputBytes, MaxFindFiles) when MaxReadBytes is not set (<= 0).
 	UnlimitedRead bool
+	// MaxReadBytes caps in-memory file reads (ReadRegularFile and ReadFileRange) when
+	// positive, taking precedence over UnlimitedRead while keeping search output bounded
+	// by MaxGrepMatches, min(MaxGrepOutputBytes, MaxReadBytes), and MaxFindFiles.
+	// Non-positive values (<= 0) are treated as unset.
+	MaxReadBytes int64
 }
 
 // SandboxFS provides path-confined filesystem operations for agent tools and gRPC filesystem services.
@@ -183,6 +198,7 @@ type SandboxFS struct {
 	workDir       string
 	mode          ConfinementMode
 	unlimitedRead bool
+	maxReadBytes  int64
 }
 
 // NewSandboxFS creates a SandboxFS using ConfinementOSRoot and bounded 4 MiB reads.
@@ -224,6 +240,7 @@ func NewSandboxFSWithConfig(cfg SandboxFSConfig) *SandboxFS {
 			workDir:       work,
 			mode:          ConfinementLexical,
 			unlimitedRead: cfg.UnlimitedRead,
+			maxReadBytes:  cfg.MaxReadBytes,
 		}
 	}
 
@@ -248,6 +265,7 @@ func NewSandboxFSWithConfig(cfg SandboxFSConfig) *SandboxFS {
 		workDir:       cleanWork,
 		mode:          ConfinementOSRoot,
 		unlimitedRead: cfg.UnlimitedRead,
+		maxReadBytes:  cfg.MaxReadBytes,
 	}
 }
 
@@ -563,8 +581,13 @@ func (s *SandboxFS) openInRootNoFollowLeaf(relPath string) (*os.Root, string, er
 
 // OpenRead opens path for reading after validating confinement and checking that it is a regular file.
 func (s *SandboxFS) OpenRead(path string) (*os.File, error) {
+	f, _, err := s.openReadWithInfo(path)
+	return f, err
+}
+
+func (s *SandboxFS) openReadWithInfo(path string) (*os.File, os.FileInfo, error) {
 	if path == "" {
-		return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: "path is required"}
+		return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: "path is required"}
 	}
 	var (
 		f   *os.File
@@ -573,50 +596,50 @@ func (s *SandboxFS) OpenRead(path string) (*os.File, error) {
 	if s.mode == ConfinementLexical {
 		targetPath, resErr := s.resolveLexicalPath(path)
 		if resErr != nil {
-			return nil, resErr
+			return nil, nil, resErr
 		}
 		if fi, statErr := os.Stat(targetPath); statErr == nil {
 			if fi.IsDir() {
-				return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read directory %q as file", path)}
+				return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read directory %q as file", path)}
 			}
 			if fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0 {
-				return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
+				return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
 			}
 		}
 		f, err = os.Open(targetPath)
 	} else {
 		root, rel, rootErr := s.openInRoot(path)
 		if rootErr != nil {
-			return nil, rootErr
+			return nil, nil, rootErr
 		}
 		defer root.Close()
 		if fi, statErr := root.Lstat(rel); statErr == nil && !fi.Mode().IsRegular() {
-			return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
+			return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
 		}
 		f, err = root.Open(rel)
 	}
 	if err != nil {
-		return nil, ClassifyOSError(err, path)
+		return nil, nil, ClassifyOSError(err, path)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, ClassifyOSError(err, path)
+		return nil, nil, ClassifyOSError(err, path)
 	}
 	if s.mode == ConfinementLexical {
 		if info.IsDir() {
 			_ = f.Close()
-			return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read directory %q as file", path)}
+			return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read directory %q as file", path)}
 		}
 		if info.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0 {
 			_ = f.Close()
-			return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
+			return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
 		}
 	} else if !info.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
+		return nil, nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
 	}
-	return f, nil
+	return f, info, nil
 }
 
 // OpenWrite opens path for writing, creating parent directories with 0755 permissions as needed.
@@ -682,97 +705,217 @@ func (s *SandboxFS) openWriteFile(path string, perm os.FileMode, overwrite, appe
 	return f, nil
 }
 
-// ReadRegularFile reads a file under confinement, enforcing MaxReadFileBytes unless UnlimitedRead is set.
+func (s *SandboxFS) effectiveMaxReadBytes() int64 {
+	if s.maxReadBytes > 0 {
+		return s.maxReadBytes
+	}
+	if s.unlimitedRead {
+		return -1
+	}
+	return MaxReadFileBytes
+}
+
+func fileTooLargeError(path string, size, limit int64) error {
+	if size >= 0 {
+		return fmt.Errorf("%w: %q is %d bytes (limit %d bytes); specify start_line and end_line", ErrFileTooLarge, path, size, limit)
+	}
+	return fmt.Errorf("%w: %q exceeds %d-byte limit; specify start_line and end_line", ErrFileTooLarge, path, limit)
+}
+
+func rangeTooLargeError(path string, startLine, endLine int, limit int64) error {
+	start := max(startLine, 1)
+	if endLine > 0 {
+		return fmt.Errorf("%w: lines %d-%d of %q exceed %d-byte limit; narrow start_line and end_line", ErrFileTooLarge, start, endLine, path, limit)
+	}
+	return fmt.Errorf("%w: lines from %d of %q exceed %d-byte limit; narrow start_line and end_line", ErrFileTooLarge, start, path, limit)
+}
+
+// ReadRegularFile reads a file under confinement, enforcing MaxReadBytes or MaxReadFileBytes unless UnlimitedRead is set.
 func (s *SandboxFS) ReadRegularFile(path string) ([]byte, error) {
-	f, err := s.OpenRead(path)
+	f, info, err := s.openReadWithInfo(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
-	if s.unlimitedRead {
-		data, err := io.ReadAll(f)
-		if err != nil {
-			return nil, ClassifyOSError(err, path)
-		}
-		return data, nil
+	if !info.Mode().IsRegular() {
+		return nil, &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
 	}
 
-	data, exceeded, err := readLimitedAll(f, MaxReadFileBytes)
+	limit := s.effectiveMaxReadBytes()
+	if limit >= 0 && info.Size() > limit {
+		return nil, fileTooLargeError(path, info.Size(), limit)
+	}
+
+	data, exceeded, err := readLimitedAll(f, limit, info.Size())
 	if err != nil {
 		return nil, ClassifyOSError(err, path)
 	}
 	if exceeded {
-		return nil, fmt.Errorf("file %q exceeds maximum full-read size (%d bytes); specify start_line and end_line", path, MaxReadFileBytes)
+		return nil, fileTooLargeError(path, -1, limit)
 	}
 	return data, nil
 }
 
-func readLimitedAll(r io.Reader, maxBytes int) ([]byte, bool, error) {
-	data, err := io.ReadAll(io.LimitReader(r, int64(maxBytes)+1))
-	if err != nil {
-		return nil, false, err
+func readLimitedAll(r io.Reader, maxBytes, sizeHint int64) ([]byte, bool, error) {
+	var out []byte
+	if sizeHint > 0 {
+		hint := sizeHint
+		if maxBytes >= 0 && hint > maxBytes {
+			hint = maxBytes
+		}
+		if hint > maxPreallocBytes {
+			hint = maxPreallocBytes
+		}
+		out = make([]byte, 0, hint)
 	}
-	if len(data) > maxBytes {
-		return nil, true, nil
+	buf := make([]byte, readChunkBytes)
+	for {
+		toRead := len(buf)
+		if maxBytes >= 0 {
+			remaining := maxBytes - int64(len(out))
+			// Read at most remaining+1 bytes to detect overflow without reading past the cap.
+			if remaining < int64(toRead) {
+				toRead = int(remaining) + 1
+			}
+		}
+		n, err := r.Read(buf[:toRead])
+		if n > 0 {
+			if maxBytes >= 0 && int64(len(out))+int64(n) > maxBytes {
+				return nil, true, nil
+			}
+			out = append(out, buf[:n]...)
+		}
+		if errors.Is(err, io.EOF) {
+			return out, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
 	}
-	return data, false, nil
+}
+
+func skipLine(r *bufio.Reader) (bool, error) {
+	hasData := false
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(frag) > 0 {
+			hasData = true
+		}
+		if err == nil {
+			return true, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			return hasData, nil
+		}
+		return false, err
+	}
+}
+
+func appendLine(r *bufio.Reader, dst *bytes.Buffer, prefixNewline, hasLimit bool, remaining int64) (int64, bool, bool, error) {
+	hasData := false
+	lineStart := dst.Len()
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(frag) > 0 {
+			if !hasData {
+				if prefixNewline {
+					dst.WriteByte('\n')
+					lineStart = dst.Len()
+				}
+				hasData = true
+			}
+			// Allow up to remaining+1 raw bytes so a trailing "\r\n" trimmed below still fits.
+			if hasLimit && int64(len(frag))-1 > remaining-int64(dst.Len()-lineStart) {
+				return 0, true, true, nil
+			}
+			dst.Write(frag)
+		}
+		if err == nil {
+			break
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if !hasData {
+				return 0, false, false, nil
+			}
+			break
+		}
+		return 0, false, false, err
+	}
+	bs := dst.Bytes()
+	if len(bs) > lineStart && bs[len(bs)-1] == '\n' {
+		dst.Truncate(len(bs) - 1)
+		bs = dst.Bytes()
+	}
+	if len(bs) > lineStart && bs[len(bs)-1] == '\r' {
+		dst.Truncate(len(bs) - 1)
+	}
+	lineLen := int64(dst.Len() - lineStart)
+	// Count +1 per line to preserve bounded newline-separated accounting.
+	if hasLimit && lineLen+1 > remaining {
+		return 0, true, true, nil
+	}
+	return lineLen, true, false, nil
 }
 
 // ReadFileRange reads 1-indexed inclusive lines [startLine, endLine] from path.
 func (s *SandboxFS) ReadFileRange(path string, startLine, endLine int) (string, error) {
-	if s.unlimitedRead {
-		raw, err := s.ReadRegularFile(path)
-		if err != nil {
-			return "", err
-		}
-		return sliceLines(string(raw), startLine, endLine), nil
-	}
-
-	f, err := s.OpenRead(path)
+	f, info, err := s.openReadWithInfo(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 
-	reader := bufio.NewReader(f)
-	var selected []string
-	totalBytes := 0
+	if !info.Mode().IsRegular() {
+		return "", &PathError{Kind: PathErrInvalidArgument, Path: path, Message: fmt.Sprintf("cannot read non-regular file %q", path)}
+	}
+
+	if endLine > 0 && startLine > endLine {
+		return "", nil
+	}
+
+	limit := s.effectiveMaxReadBytes()
+	hasLimit := limit >= 0
+	// Even if every line is "\r\n" (2 bytes trimmed to 1 counted byte), a full-file range cannot fit below size/2.
+	if startLine <= 1 && endLine <= 0 && hasLimit && info.Size()/2 > limit {
+		return "", rangeTooLargeError(path, startLine, endLine, limit)
+	}
+
+	reader := bufio.NewReaderSize(f, readChunkBytes)
+	var out bytes.Buffer
+	var totalBytes int64
+	hasSelected := false
 	for lineNum := 1; endLine <= 0 || lineNum <= endLine; lineNum++ {
-		part, readErr := reader.ReadString('\n')
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
+		if lineNum < startLine {
+			hasData, skipErr := skipLine(reader)
+			if skipErr != nil {
+				return "", ClassifyOSError(skipErr, path)
+			}
+			if !hasData {
+				break
+			}
+			continue
+		}
+		lineLen, hasData, exceeded, readErr := appendLine(reader, &out, hasSelected, hasLimit, limit-totalBytes)
+		if readErr != nil {
 			return "", ClassifyOSError(readErr, path)
 		}
-		if part == "" {
+		if !hasData {
 			break
 		}
-		line := strings.TrimSuffix(strings.TrimSuffix(part, "\n"), "\r")
-		if lineNum >= startLine {
-			totalBytes += len(line) + 1
-			if totalBytes > MaxReadFileBytes {
-				return "", fmt.Errorf("line range [%d, %d] of %q exceeds maximum read size (%d bytes); narrow start_line and end_line", max(startLine, 1), endLine, path, MaxReadFileBytes)
-			}
-			selected = append(selected, line)
+		if exceeded {
+			return "", rangeTooLargeError(path, startLine, endLine, limit)
 		}
+		totalBytes += lineLen + 1
+		hasSelected = true
 	}
-	return strings.Join(selected, "\n"), nil
-}
-
-func sliceLines(text string, startLine, endLine int) string {
-	lines := strings.Split(text, "\n")
-	if startLine <= 1 {
-		startLine = 1
-	}
-	if startLine > len(lines) {
-		return ""
-	}
-	if endLine <= 0 || endLine > len(lines) {
-		endLine = len(lines)
-	}
-	if endLine < startLine {
-		return ""
-	}
-	return strings.Join(lines[startLine-1:endLine], "\n")
+	return out.String(), nil
 }
 
 // WriteRegularFile writes content to path with optional overwrite or append semantics.
@@ -1078,10 +1221,17 @@ func (s *SandboxFS) ListEntries(path string) ([]any, error) {
 	return out, nil
 }
 
-func (s *SandboxFS) readGrepCandidate(osRoot *os.Root, p string) ([]byte, bool) {
+func (s *SandboxFS) openGrepCandidate(osRoot *os.Root, p string) (*os.File, bool) {
 	if osRoot == nil {
-		data, err := s.ReadRegularFile(p)
-		return data, err == nil
+		f, info, err := s.openReadWithInfo(p)
+		if err != nil {
+			return nil, false
+		}
+		if !info.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, false
+		}
+		return f, true
 	}
 	resolved, err := s.resolveOSRootPath(p)
 	if err != nil {
@@ -1099,16 +1249,77 @@ func (s *SandboxFS) readGrepCandidate(osRoot *os.Root, p string) ([]byte, bool) 
 	if err != nil {
 		return nil, false
 	}
-	defer f.Close()
-	if s.unlimitedRead {
-		data, readErr := io.ReadAll(f)
-		return data, readErr == nil
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, false
 	}
-	data, exceeded, readErr := readLimitedAll(f, MaxReadFileBytes)
-	return data, readErr == nil && !exceeded
+	return f, true
 }
 
-// Grep searches regular files under searchPath for query, returning matches and whether output was truncated.
+func readGrepLine(r *bufio.Reader, buf *bytes.Buffer, maxBytes int) ([]byte, bool, bool, error) {
+	buf.Reset()
+	hasData := false
+	drained := false
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(frag) > 0 {
+			hasData = true
+			if !drained {
+				content := frag
+				if err == nil {
+					content = bytes.TrimSuffix(content, []byte{'\n'})
+				}
+				// Allow one extra byte before truncation so a trailing "\r" of "\r\n" does not trigger false truncation.
+				if len(content) > 0 {
+					if rem := maxBytes + 1 - buf.Len(); rem > 0 {
+						if len(content) > rem {
+							buf.Write(content[:rem])
+							drained = true
+						} else {
+							buf.Write(content)
+						}
+					} else {
+						drained = true
+					}
+				}
+			}
+		}
+		if err == nil {
+			break
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			if drained {
+				if _, skipErr := skipLine(r); skipErr != nil {
+					return nil, true, true, skipErr
+				}
+				break
+			}
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if !hasData {
+				return nil, false, false, nil
+			}
+			break
+		}
+		return nil, false, false, err
+	}
+	bs := buf.Bytes()
+	if !drained && len(bs) > 0 && bs[len(bs)-1] == '\r' {
+		bs = bs[:len(bs)-1]
+	}
+	truncated := drained
+	if len(bs) > maxBytes {
+		bs = bs[:maxBytes]
+		truncated = true
+	}
+	return bs, true, truncated, nil
+}
+
+// Grep searches regular text files under searchPath for query (skipping binary files containing NUL
+// in the first 8 KiB and capping each scanned line at 64 KiB), returning matches and whether results
+// or a matched line were truncated.
 func (s *SandboxFS) Grep(searchPath, query string, caseInsensitive, isRegex bool) ([]any, bool, error) {
 	fullPath, err := s.ResolvePath(searchPath)
 	if err != nil {
@@ -1138,8 +1349,21 @@ func (s *SandboxFS) Grep(searchPath, query string, caseInsensitive, isRegex bool
 		defer osRoot.Close()
 	}
 
+	searchBounded := !s.unlimitedRead || s.maxReadBytes > 0
+	var maxMatches int
+	var maxOutputBytes int64
+	if searchBounded {
+		maxMatches = MaxGrepMatches
+		maxOutputBytes = MaxGrepOutputBytes
+		if s.maxReadBytes > 0 && s.maxReadBytes < maxOutputBytes {
+			maxOutputBytes = s.maxReadBytes
+		}
+	}
+
 	var matches []any
-	totalBytes := 0
+	var totalBytes int64
+	var lineBuf bytes.Buffer
+	sawTruncatedMatch := false
 	err = filepath.WalkDir(fullPath, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return nil
@@ -1147,8 +1371,14 @@ func (s *SandboxFS) Grep(searchPath, query string, caseInsensitive, isRegex bool
 		if d.Type()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
 			return nil
 		}
-		data, ok := s.readGrepCandidate(osRoot, p)
+		f, ok := s.openGrepCandidate(osRoot, p)
 		if !ok {
+			return nil
+		}
+		defer f.Close()
+
+		reader := bufio.NewReaderSize(f, readChunkBytes)
+		if peek, _ := reader.Peek(binarySniffBytes); bytes.IndexByte(peek, 0) >= 0 {
 			return nil
 		}
 
@@ -1157,18 +1387,30 @@ func (s *SandboxFS) Grep(searchPath, query string, caseInsensitive, isRegex bool
 			rel = filepath.Base(p)
 		}
 		slashRel := filepath.ToSlash(rel)
-		for idx, rawLine := range strings.Split(string(data), "\n") {
-			line := strings.TrimSuffix(rawLine, "\r")
-			if re.MatchString(line) {
-				entryBytes := len(slashRel) + len(line) + 32
-				if !s.unlimitedRead && (len(matches) >= MaxGrepMatches || (len(matches) > 0 && totalBytes+entryBytes > MaxGrepOutputBytes)) {
+		for lineNum := 1; ; lineNum++ {
+			bs, hasData, lineTruncated, readErr := readGrepLine(reader, &lineBuf, readChunkBytes)
+			if readErr != nil {
+				return nil
+			}
+			if !hasData {
+				break
+			}
+			if re.Match(bs) {
+				entryBytes := int64(len(slashRel) + len(bs) + 64)
+				if maxMatches > 0 && len(matches) >= maxMatches {
 					return errSearchTruncated
+				}
+				if maxOutputBytes > 0 && len(matches) > 0 && totalBytes+entryBytes > maxOutputBytes {
+					return errSearchTruncated
+				}
+				if lineTruncated {
+					sawTruncatedMatch = true
 				}
 				totalBytes += entryBytes
 				matches = append(matches, map[string]any{
 					"file":        slashRel,
-					"line_number": idx + 1,
-					"line":        line,
+					"line_number": lineNum,
+					"line":        string(bs),
 				})
 			}
 		}
@@ -1177,7 +1419,7 @@ func (s *SandboxFS) Grep(searchPath, query string, caseInsensitive, isRegex bool
 	if errors.Is(err, errSearchTruncated) {
 		return matches, true, nil
 	}
-	return matches, false, err
+	return matches, sawTruncatedMatch, err
 }
 
 // FindFiles walks searchDir and returns relative paths matching pattern, optional maxDepth, and optional extensions.
@@ -1197,7 +1439,19 @@ func (s *SandboxFS) FindFiles(searchDir, pattern string, maxDepth int, extension
 		}
 	}
 	patternLower := strings.ToLower(pattern)
+
+	searchBounded := !s.unlimitedRead || s.maxReadBytes > 0
+	var maxFiles int
+	var maxOutputBytes int64
+	if searchBounded {
+		maxFiles = MaxFindFiles
+		if s.maxReadBytes > 0 {
+			maxOutputBytes = min(int64(MaxGrepOutputBytes), s.maxReadBytes)
+		}
+	}
+
 	var files []any
+	var totalBytes int64
 	err = filepath.WalkDir(fullPath, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || p == fullPath {
 			return nil
@@ -1228,9 +1482,14 @@ func (s *SandboxFS) FindFiles(searchDir, pattern string, maxDepth int, extension
 		}
 		matched, _ := filepath.Match(pattern, name)
 		if matched || patternLower == "" || strings.Contains(strings.ToLower(name), patternLower) {
-			if !s.unlimitedRead && len(files) >= MaxFindFiles {
+			if maxFiles > 0 && len(files) >= maxFiles {
 				return errSearchTruncated
 			}
+			entryBytes := int64(len(slashRel) + 8)
+			if maxOutputBytes > 0 && len(files) > 0 && totalBytes+entryBytes > maxOutputBytes {
+				return errSearchTruncated
+			}
+			totalBytes += entryBytes
 			files = append(files, slashRel)
 		}
 		return nil

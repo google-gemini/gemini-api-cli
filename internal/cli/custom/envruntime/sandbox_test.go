@@ -15,6 +15,8 @@
 package envruntime
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -584,7 +586,7 @@ func TestSandboxFSConfinementModesAndOperations(t *testing.T) {
 		t.Error("boundedFS.ReadRegularFile(>MaxReadFileBytes) = nil, want size limit error")
 	}
 	limitSrc := strings.NewReader("0123456789ABCDEF")
-	if _, exceeded, err := readLimitedAll(limitSrc, 10); err != nil || !exceeded || limitSrc.Len() != 5 {
+	if _, exceeded, err := readLimitedAll(limitSrc, 10, 0); err != nil || !exceeded || limitSrc.Len() != 5 {
 		t.Errorf("readLimitedAll(10) = (exceeded=%v, err=%v, remaining=%d), want (true, nil, 5)", exceeded, err, limitSrc.Len())
 	}
 
@@ -613,6 +615,12 @@ func TestSandboxFSConfinementModesAndOperations(t *testing.T) {
 	gotBig, err := unlimitedFS.ReadRegularFile("big.bin")
 	if err != nil || len(gotBig) != len(bigPayload) {
 		t.Errorf("unlimitedFS.ReadRegularFile(big.bin) len=%d err=%v, want len=%d", len(gotBig), err, len(bigPayload))
+	}
+	if err := os.WriteFile(filepath.Join(bigDir, "crlf_unlimited.txt"), []byte("a\r\nb\r\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(crlf_unlimited.txt) failed: %v", err)
+	}
+	if gotRange, err := unlimitedFS.ReadFileRange("crlf_unlimited.txt", 1, 0); err != nil || gotRange != "a\nb" {
+		t.Errorf("unlimitedFS.ReadFileRange(crlf_unlimited.txt, 1, 0) = (%q, %v), want (%q, nil)", gotRange, err, "a\nb")
 	}
 
 	// Verify ClassifyOSError mappings (including true untyped nil error) and PathError.Error() formatting.
@@ -1003,5 +1011,238 @@ func TestToolDispatcherToolsAndExtendedFS(t *testing.T) {
 	}
 	if got := boolArg(map[string]any{"b": "not-a-bool"}, true, "b"); !got {
 		t.Error("boolArg(\"not-a-bool\", fallback=true) = false, want true")
+	}
+}
+
+func writeSparseFile(t *testing.T, path string, size int64) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("os.Create(%q) failed: %v", path, err)
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		t.Fatalf("Truncate(%q, %d) failed: %v", path, size, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close(%q) failed: %v", path, err)
+	}
+}
+
+func TestSandboxFS_MaxReadBytes(t *testing.T) {
+	modes := []struct {
+		name string
+		mode ConfinementMode
+	}{
+		{name: "os_root", mode: ConfinementOSRoot},
+		{name: "lexical", mode: ConfinementLexical},
+	}
+
+	for _, tc := range modes {
+		t.Run(tc.name, func(t *testing.T) {
+			rootDir := t.TempDir()
+
+			const sparseSize = int64(1) << 30
+			writeSparseFile(t, filepath.Join(rootDir, "sparse.bin"), sparseSize)
+
+			midPayload := strings.Repeat("m", MaxReadFileBytes+128)
+			if err := os.WriteFile(filepath.Join(rootDir, "mid.bin"), []byte(midPayload), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(mid.bin) failed: %v", err)
+			}
+
+			multiLine := "line1\r\nline2\r\n" + strings.Repeat("x", 2048) + "\n"
+			if err := os.WriteFile(filepath.Join(rootDir, "multi.txt"), []byte(multiLine), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(multi.txt) failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(rootDir, "one_big_line.txt"), []byte(strings.Repeat("z", 1024)), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(one_big_line.txt) failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(rootDir, "small.txt"), []byte("match-one\nmatch-two\nmatch-three\n"), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(small.txt) failed: %v", err)
+			}
+
+			// UnlimitedRead with MaxReadBytes > 4 MiB permits 4-32 MiB whole-file reads
+			// while rejecting oversized sparse files before reading into memory.
+			wireFS := NewSandboxFSWithConfig(SandboxFSConfig{
+				RootDir:       rootDir,
+				WorkDir:       rootDir,
+				Mode:          tc.mode,
+				UnlimitedRead: true,
+				MaxReadBytes:  MaxToolResultWireBytes,
+			})
+			gotMid, err := wireFS.ReadRegularFile("mid.bin")
+			if err != nil || len(gotMid) != len(midPayload) {
+				t.Errorf("ReadRegularFile(mid.bin) = (len=%d, %v), want (len=%d, nil)", len(gotMid), err, len(midPayload))
+			}
+			if _, err := wireFS.ReadRegularFile("sparse.bin"); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("ReadRegularFile(sparse.bin) err = %v, want %v", err, ErrFileTooLarge)
+			}
+			if _, err := wireFS.ReadFileRange("sparse.bin", 1, 0); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("ReadFileRange(sparse.bin, 1, 0) err = %v, want %v", err, ErrFileTooLarge)
+			}
+
+			// OpenRead remains unbounded for streaming callers.
+			streamFile, err := wireFS.OpenRead("sparse.bin")
+			if err != nil {
+				t.Fatalf("OpenRead(sparse.bin) failed: %v", err)
+			}
+			_ = streamFile.Close()
+
+			// Tight MaxReadBytes caps full reads and single-line range reads,
+			// while still allowing a small line range from a larger file.
+			smallFS := NewSandboxFSWithConfig(SandboxFSConfig{
+				RootDir:       rootDir,
+				WorkDir:       rootDir,
+				Mode:          tc.mode,
+				UnlimitedRead: true,
+				MaxReadBytes:  128,
+			})
+			if _, err := smallFS.ReadRegularFile("multi.txt"); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("ReadRegularFile(multi.txt, cap=128) err = %v, want %v", err, ErrFileTooLarge)
+			}
+			// Exact-boundary check: size == MaxReadBytes passes; size == MaxReadBytes+1 fails.
+			if err := os.WriteFile(filepath.Join(rootDir, "exact128.txt"), bytes.Repeat([]byte("a"), 128), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(exact128.txt) failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(rootDir, "over129.txt"), bytes.Repeat([]byte("a"), 129), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(over129.txt) failed: %v", err)
+			}
+			if got, err := smallFS.ReadRegularFile("exact128.txt"); err != nil || len(got) != 128 {
+				t.Errorf("ReadRegularFile(exact128.txt) = (len=%d, %v), want (128, nil)", len(got), err)
+			}
+			if _, err := smallFS.ReadRegularFile("over129.txt"); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("ReadRegularFile(over129.txt) err = %v, want %v", err, ErrFileTooLarge)
+			}
+
+			// MaxReadBytes takes precedence even when UnlimitedRead is false.
+			boundedCustomFS := NewSandboxFSWithConfig(SandboxFSConfig{
+				RootDir:      rootDir,
+				WorkDir:      rootDir,
+				Mode:         tc.mode,
+				MaxReadBytes: 128,
+			})
+			if _, err := boundedCustomFS.ReadRegularFile("over129.txt"); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("boundedCustomFS.ReadRegularFile(over129.txt) err = %v, want %v", err, ErrFileTooLarge)
+			}
+
+			gotRange, err := smallFS.ReadFileRange("multi.txt", 1, 2)
+			if err != nil || gotRange != "line1\nline2" {
+				t.Errorf("ReadFileRange(multi.txt, 1, 2) = (%q, %v), want (%q, nil)", gotRange, err, "line1\nline2")
+			}
+			if gotEmpty, err := smallFS.ReadFileRange("multi.txt", 3, 2); err != nil || gotEmpty != "" {
+				t.Errorf("ReadFileRange(multi.txt, 3, 2) = (%q, %v), want (\"\", nil)", gotEmpty, err)
+			}
+			if _, err := smallFS.ReadFileRange("one_big_line.txt", 1, 1); !errors.Is(err, ErrFileTooLarge) {
+				t.Errorf("ReadFileRange(one_big_line.txt, 1, 1) err = %v, want %v", err, ErrFileTooLarge)
+			}
+			// Skip a huge first line exceeding MaxReadBytes and read the small second line.
+			skipBigFirst := strings.Repeat("s", 1024) + "\ntarget-line\n"
+			if err := os.WriteFile(filepath.Join(rootDir, "skip_big_first.txt"), []byte(skipBigFirst), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(skip_big_first.txt) failed: %v", err)
+			}
+			if got, err := smallFS.ReadFileRange("skip_big_first.txt", 2, 2); err != nil || got != "target-line" {
+				t.Errorf("ReadFileRange(skip_big_first.txt, 2, 2) = (%q, %v), want (%q, nil)", got, err, "target-line")
+			}
+
+			// Multi-fragment line > 64 KiB read succeeds under wireFS (UnlimitedRead + MaxReadBytes) and normalizes CRLF + trailing newline.
+			longLine := strings.Repeat("L", 200*1024)
+			if err := os.WriteFile(filepath.Join(rootDir, "long_line.txt"), []byte(longLine+"\r\nsecond\r\n"), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(long_line.txt) failed: %v", err)
+			}
+			if got, err := wireFS.ReadFileRange("long_line.txt", 1, 2); err != nil || got != longLine+"\nsecond" {
+				t.Errorf("wireFS.ReadFileRange(long_line.txt, 1, 2) len=%d err=%v, want len=%d", len(got), err, len(longLine)+len("\nsecond"))
+			}
+
+			// Exact CRLF boundary: 9 bytes + "\r\n" = 11 raw bytes, trimmed len+1 = 10 == cap.
+			if err := os.WriteFile(filepath.Join(rootDir, "crlf_exact.txt"), []byte("123456789\r\n"), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(crlf_exact.txt) failed: %v", err)
+			}
+			exactFS := NewSandboxFSWithConfig(SandboxFSConfig{
+				RootDir:       rootDir,
+				WorkDir:       rootDir,
+				Mode:          tc.mode,
+				UnlimitedRead: true,
+				MaxReadBytes:  10,
+			})
+			if got, err := exactFS.ReadFileRange("crlf_exact.txt", 1, 1); err != nil || got != "123456789" {
+				t.Errorf("ReadFileRange(crlf_exact.txt, 1, 1) = (%q, %v), want (%q, nil)", got, err, "123456789")
+			}
+
+			// Grep streams files larger than MaxReadBytes (finding matches in 1 KiB file with cap=128)
+			// while skipping binary/sparse files and truncating output at MaxReadBytes.
+			grepDir := filepath.Join(rootDir, "grep_sub")
+			if err := os.MkdirAll(grepDir, 0o755); err != nil {
+				t.Fatalf("MkdirAll(grep_sub) failed: %v", err)
+			}
+			bigGrepText := strings.Repeat("pad\n", 100) + "needle-in-big-file\n"
+			if err := os.WriteFile(filepath.Join(grepDir, "big_text.txt"), []byte(bigGrepText), 0o644); err != nil {
+				t.Fatalf("os.WriteFile(big_text.txt) failed: %v", err)
+			}
+			matchesBig, truncBig, err := smallFS.Grep("grep_sub", "needle-in-big-file", false, false)
+			if err != nil || truncBig || len(matchesBig) != 1 {
+				t.Errorf("Grep(grep_sub, needle-in-big-file) = (len=%d, trunc=%v, err=%v), want (1, false, nil)", len(matchesBig), truncBig, err)
+			}
+			// Unrelated >64 KiB non-matching lines do not set truncated=true; matching inside a >64 KiB line does.
+			if mSecond, truncSecond, err := wireFS.Grep("long_line.txt", "second", false, false); err != nil || truncSecond || len(mSecond) != 1 {
+				t.Errorf("Grep(long_line.txt, second) = (len=%d, trunc=%v, err=%v), want (1, false, nil)", len(mSecond), truncSecond, err)
+			}
+			if mLong, truncLong, err := wireFS.Grep("long_line.txt", "LLLL", false, false); err != nil || !truncLong || len(mLong) != 1 {
+				t.Errorf("Grep(long_line.txt, LLLL) = (len=%d, trunc=%v, err=%v), want (1, true, nil)", len(mLong), truncLong, err)
+			}
+
+			matches, truncated, err := smallFS.Grep("small.txt", "match-", false, false)
+			if err != nil || !truncated || len(matches) != 1 {
+				t.Errorf("Grep(small.txt, match-, cap=128) = (len=%d, truncated=%v, err=%v), want (1, true, nil)", len(matches), truncated, err)
+			}
+
+			// FindFiles truncates deterministically when accumulated paths exceed MaxReadBytes.
+			tinyFindFS := NewSandboxFSWithConfig(SandboxFSConfig{
+				RootDir:       rootDir,
+				WorkDir:       rootDir,
+				Mode:          tc.mode,
+				UnlimitedRead: true,
+				MaxReadBytes:  24,
+			})
+			files, findTruncated, err := tinyFindFS.FindFiles(".", "*.txt", 1)
+			if err != nil || !findTruncated || len(files) != 1 || files[0] != "crlf_exact.txt" {
+				t.Errorf("FindFiles(., *.txt, cap=24) = (%v, truncated=%v, err=%v), want ([crlf_exact.txt], true, nil)", files, findTruncated, err)
+			}
+
+			// ConfinementLexical rejects character devices (such as /dev/zero) for in-memory reads.
+			if tc.mode == ConfinementLexical && runtime.GOOS != "windows" {
+				if _, statErr := os.Stat("/dev/zero"); statErr == nil {
+					mustSymlink(t, "/dev/zero", filepath.Join(rootDir, "devzero"))
+					if _, err := wireFS.ReadRegularFile("devzero"); err == nil {
+						t.Error("ReadRegularFile(symlink to /dev/zero) = nil, want non-regular error")
+					}
+					if _, err := wireFS.ReadFileRange("devzero", 1, 1); err == nil {
+						t.Error("ReadFileRange(symlink to /dev/zero) = nil, want non-regular error")
+					}
+				}
+			}
+		})
+	}
+
+	// Verify CRLF split across bufio.Reader fragment boundaries in both appendLine and readGrepLine.
+	var dst bytes.Buffer
+	splitR := bufio.NewReaderSize(strings.NewReader("123456789012345\r\n"), 16)
+	lineLen, hasData, exceeded, err := appendLine(splitR, &dst, false, true, 16)
+	if err != nil || !hasData || exceeded || lineLen != 15 || dst.String() != "123456789012345" {
+		t.Errorf("appendLine(split CRLF) = (len=%d, has=%v, exc=%v, err=%v, got=%q)", lineLen, hasData, exceeded, err, dst.String())
+	}
+	var grepBuf bytes.Buffer
+	grepSplitR := bufio.NewReaderSize(strings.NewReader("0123456789abcdef\r\n"), 17)
+	bs, hasGrep, truncGrep, err := readGrepLine(grepSplitR, &grepBuf, 16)
+	if err != nil || !hasGrep || truncGrep || string(bs) != "0123456789abcdef" {
+		t.Errorf("readGrepLine(split CRLF exact) = (%q, has=%v, trunc=%v, err=%v)", string(bs), hasGrep, truncGrep, err)
+	}
+	grepOverR := bufio.NewReaderSize(strings.NewReader("0123456789abcdefXYZ\nnext\n"), 16)
+	bsOver, hasOver, truncOver, err := readGrepLine(grepOverR, &grepBuf, 16)
+	if err != nil || !hasOver || !truncOver || string(bsOver) != "0123456789abcdef" {
+		t.Errorf("readGrepLine(oversized) = (%q, has=%v, trunc=%v, err=%v), want truncated 16 bytes", string(bsOver), hasOver, truncOver, err)
+	}
+	bsNext, hasNext, truncNext, err := readGrepLine(grepOverR, &grepBuf, 16)
+	if err != nil || !hasNext || truncNext || string(bsNext) != "next" {
+		t.Errorf("readGrepLine(after oversized) = (%q, has=%v, trunc=%v, err=%v), want \"next\"", string(bsNext), hasNext, truncNext, err)
 	}
 }
