@@ -55,42 +55,42 @@ func (d *ToolDispatcher) Dispatch(ctx context.Context, toolName string, args map
 	case "execute_bash", "run_command", "run_shell_command", "bash", "shell":
 		return d.toolExecuteBash(ctx, args)
 	case "view_file", "read_file":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolViewFile(args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolViewFile(ctx, args) })
 	case "write_to_file", "write_file":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolWriteFile(normalized, args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolWriteFile(ctx, normalized, args) })
 	case "replace_file_content", "edit_file":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolReplaceFileContent(args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolReplaceFileContent(ctx, args) })
 	case "list_dir", "read_dir", "list_directory":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolListDir(args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolListDir(ctx, args) })
 	case "grep_search":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolGrepSearch(args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolGrepSearch(ctx, args) })
 	case "find_by_name", "find_file":
-		return d.dispatchFS(func() (map[string]any, bool) { return d.toolFindByName(args) })
+		return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolFindByName(ctx, args) })
 	case "stat_file", "stat":
 		if d.cfg.EnableExtendedFSTools {
-			return d.dispatchFS(func() (map[string]any, bool) { return d.toolStatFile(args) })
+			return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolStatFile(ctx, args) })
 		}
 	case "mkdir":
 		if d.cfg.EnableExtendedFSTools {
-			return d.dispatchFS(func() (map[string]any, bool) { return d.toolMkdir(args) })
+			return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolMkdir(ctx, args) })
 		}
 	case "remove_file", "remove":
 		if d.cfg.EnableExtendedFSTools {
-			return d.dispatchFS(func() (map[string]any, bool) { return d.toolRemoveFile(args) })
+			return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolRemoveFile(ctx, args) })
 		}
 	case "rename_file", "rename":
 		if d.cfg.EnableExtendedFSTools {
-			return d.dispatchFS(func() (map[string]any, bool) { return d.toolRenameFile(args) })
+			return d.dispatchFS(ctx, func(ctx context.Context) (map[string]any, bool) { return d.toolRenameFile(ctx, args) })
 		}
 	}
 	return map[string]any{"error": fmt.Sprintf("unsupported sandbox tool %q", toolName)}, true
 }
 
-func (d *ToolDispatcher) dispatchFS(fn func() (map[string]any, bool)) (map[string]any, bool) {
+func (d *ToolDispatcher) dispatchFS(ctx context.Context, fn func(context.Context) (map[string]any, bool)) (map[string]any, bool) {
 	if d.cfg.FS == nil {
 		return map[string]any{"error": "filesystem is not configured"}, true
 	}
-	return fn()
+	return fn(ctx)
 }
 
 func (d *ToolDispatcher) toolExecuteBash(ctx context.Context, args map[string]any) (map[string]any, bool) {
@@ -151,7 +151,7 @@ func (d *ToolDispatcher) toolExecuteBash(ctx context.Context, args map[string]an
 	}, false
 }
 
-func (d *ToolDispatcher) toolViewFile(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolViewFile(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "AbsolutePath", "path", "file_path")
 	if path == "" {
 		return map[string]any{"error": "path is required"}, true
@@ -160,13 +160,13 @@ func (d *ToolDispatcher) toolViewFile(args map[string]any) (map[string]any, bool
 	endLine := intArg(args, 0, "EndLine", "end_line")
 	var content string
 	if startLine > 0 || endLine > 0 {
-		sliced, err := d.cfg.FS.ReadFileRange(path, startLine, endLine)
+		sliced, err := d.cfg.FS.ReadFileRangeContext(ctx, path, startLine, endLine)
 		if err != nil {
 			return map[string]any{"error": err.Error()}, true
 		}
 		content = sliced
 	} else {
-		data, err := d.cfg.FS.ReadRegularFile(path)
+		data, err := d.cfg.FS.ReadRegularFileContext(ctx, path)
 		if err != nil {
 			return map[string]any{"error": err.Error()}, true
 		}
@@ -178,7 +178,7 @@ func (d *ToolDispatcher) toolViewFile(args map[string]any) (map[string]any, bool
 	}, false
 }
 
-func (d *ToolDispatcher) toolWriteFile(normalizedToolName string, args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolWriteFile(ctx context.Context, normalizedToolName string, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "TargetFile", "path", "file_path")
 	if path == "" {
 		return map[string]any{"error": "path is required"}, true
@@ -187,7 +187,7 @@ func (d *ToolDispatcher) toolWriteFile(normalizedToolName string, args map[strin
 	defaultOverwrite := normalizedToolName == "write_file" || d.cfg.DefaultWriteToFileOverwrite
 	overwrite := boolArg(args, defaultOverwrite, "Overwrite", "overwrite")
 	appendMode := boolArg(args, false, "Append", "append")
-	n, err := d.cfg.FS.WriteRegularFile(path, content, overwrite, appendMode)
+	n, err := d.cfg.FS.WriteRegularFileContext(ctx, path, content, overwrite, appendMode)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
@@ -198,7 +198,7 @@ func (d *ToolDispatcher) toolWriteFile(normalizedToolName string, args map[strin
 	}, false
 }
 
-func (d *ToolDispatcher) toolReplaceFileContent(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolReplaceFileContent(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "TargetFile", "path", "file_path")
 	if path == "" {
 		return map[string]any{"error": "TargetFile is required"}, true
@@ -212,7 +212,7 @@ func (d *ToolDispatcher) toolReplaceFileContent(args map[string]any) (map[string
 	startLine := intArg(args, 0, "StartLine", "start_line")
 	endLine := intArg(args, 0, "EndLine", "end_line")
 
-	raw, err := d.cfg.FS.ReadRegularFile(path)
+	raw, err := d.cfg.FS.ReadRegularFileContext(ctx, path)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
@@ -220,7 +220,7 @@ func (d *ToolDispatcher) toolReplaceFileContent(args map[string]any) (map[string
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
-	if _, err := d.cfg.FS.WriteRegularFile(path, updated, true, false); err != nil {
+	if _, err := d.cfg.FS.WriteRegularFileContext(ctx, path, updated, true, false); err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
 	return map[string]any{
@@ -230,12 +230,12 @@ func (d *ToolDispatcher) toolReplaceFileContent(args map[string]any) (map[string
 	}, false
 }
 
-func (d *ToolDispatcher) toolListDir(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolListDir(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "DirectoryPath", "path", "dir_path")
 	if path == "" {
 		path = "."
 	}
-	entries, err := d.cfg.FS.ListEntries(path)
+	entries, err := d.cfg.FS.ListEntriesContext(ctx, path)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
@@ -245,9 +245,9 @@ func (d *ToolDispatcher) toolListDir(args map[string]any) (map[string]any, bool)
 	}, false
 }
 
-func (d *ToolDispatcher) toolStatFile(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolStatFile(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "AbsolutePath", "path", "file_path")
-	info, err := d.cfg.FS.Stat(path)
+	info, err := d.cfg.FS.StatContext(ctx, path)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
@@ -259,42 +259,42 @@ func (d *ToolDispatcher) toolStatFile(args map[string]any) (map[string]any, bool
 	}, false
 }
 
-func (d *ToolDispatcher) toolMkdir(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolMkdir(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "DirectoryPath", "path", "dir_path")
 	recursive := boolArg(args, true, "recursive", "Recursive")
-	if err := d.cfg.FS.Mkdir(path, 0o755, recursive); err != nil {
+	if err := d.cfg.FS.MkdirContext(ctx, path, 0o755, recursive); err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
 	return map[string]any{"status": "ok", "path": path}, false
 }
 
-func (d *ToolDispatcher) toolRemoveFile(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolRemoveFile(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	path := stringArg(args, "AbsolutePath", "TargetFile", "path", "file_path")
 	if strings.TrimSpace(path) == "" {
 		return map[string]any{"error": "path is required"}, true
 	}
 	recursive := boolArg(args, false, "recursive", "Recursive")
-	if err := d.cfg.FS.Remove(path, recursive); err != nil {
+	if err := d.cfg.FS.RemoveContext(ctx, path, recursive); err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
 	return map[string]any{"status": "ok", "path": path}, false
 }
 
-func (d *ToolDispatcher) toolRenameFile(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolRenameFile(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	oldPath := stringArg(args, "old_path", "source_path", "OldPath")
 	newPath := stringArg(args, "new_path", "destination_path", "NewPath")
-	if err := d.cfg.FS.Rename(oldPath, newPath); err != nil {
+	if err := d.cfg.FS.RenameContext(ctx, oldPath, newPath); err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
 	return map[string]any{"status": "ok", "old_path": oldPath, "new_path": newPath}, false
 }
 
-func (d *ToolDispatcher) toolGrepSearch(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolGrepSearch(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	searchPath := cmp.Or(stringArg(args, "SearchPath", "path"), ".")
 	query := stringArg(args, "Query", "query")
 	caseInsensitive := boolArg(args, false, "CaseInsensitive", "case_insensitive")
 	isRegex := boolArg(args, false, "IsRegex", "is_regex")
-	matches, truncated, err := d.cfg.FS.Grep(searchPath, query, caseInsensitive, isRegex)
+	matches, truncated, err := d.cfg.FS.GrepContext(ctx, searchPath, query, caseInsensitive, isRegex)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
@@ -305,12 +305,12 @@ func (d *ToolDispatcher) toolGrepSearch(args map[string]any) (map[string]any, bo
 	return res, false
 }
 
-func (d *ToolDispatcher) toolFindByName(args map[string]any) (map[string]any, bool) {
+func (d *ToolDispatcher) toolFindByName(ctx context.Context, args map[string]any) (map[string]any, bool) {
 	searchDir := cmp.Or(stringArg(args, "SearchDirectory", "path"), ".")
 	pattern := stringArg(args, "Pattern", "pattern")
 	maxDepth := intArg(args, 0, "MaxDepth", "max_depth")
 	extensions := stringSliceArg(args, "Extensions", "extensions")
-	files, truncated, err := d.cfg.FS.FindFiles(searchDir, pattern, maxDepth, extensions...)
+	files, truncated, err := d.cfg.FS.FindFilesContext(ctx, searchDir, pattern, maxDepth, extensions...)
 	if err != nil {
 		return map[string]any{"error": err.Error()}, true
 	}
