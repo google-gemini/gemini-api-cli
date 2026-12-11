@@ -37,8 +37,8 @@ var listCmdMeta = []flagutil.FlagMeta{
 func initListCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list",
-		Short:   "List managed agent definitions",
-		Long:    "Lists all Agents.",
+		Short:   "[Experimental] List managed agent definitions",
+		Long:    "[Experimental] Lists all managed agent definitions. Managed agents are experimental and may change in future versions.",
 		Example: "  gemini-api agent list",
 		Args:    cobra.NoArgs,
 		RunE:    runListCmd,

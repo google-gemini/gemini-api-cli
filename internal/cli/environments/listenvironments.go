@@ -37,8 +37,8 @@ var listEnvironmentsCmdMeta = []flagutil.FlagMeta{
 func initListEnvironmentsCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list",
-		Short:   "List sandbox environments",
-		Long:    "Lists environments.",
+		Short:   "[Experimental] List sandbox environments",
+		Long:    "[Experimental] Lists environments. Environments are experimental and may change in future versions.",
 		Example: "  gemini-api environments list",
 		Args:    cobra.NoArgs,
 		RunE:    runListEnvironmentsCmd,

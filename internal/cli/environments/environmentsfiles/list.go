@@ -39,8 +39,8 @@ var listCmdMeta = []flagutil.FlagMeta{
 func initListCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list",
-		Short:   "List or inspect files in an environment snapshot",
-		Long:    "Retrieves file metadata or directory contents from an environment's snapshot.",
+		Short:   "[Experimental] List or inspect files in an environment snapshot",
+		Long:    "[Experimental] Retrieves file metadata or directory contents from an environment's snapshot. Environments are experimental and may change in future versions.",
 		Example: "  gemini-api environments files list --environment env_abc123 --path src",
 		Args:    cobra.NoArgs,
 		RunE:    runListCmd,

@@ -50,6 +50,7 @@ import (
 //
 // Note: agent IDs and interaction IDs are distinct resources. "agent status"
 // takes an interaction ID; to inspect an agent definition use "agent get".
+// Managed agents (create/list/get/delete) are experimental and may change in future versions.
 type Agent struct {
 	// Create, list, inspect, update, and delete reusable agent templates
 	Templates *Templates
@@ -68,8 +69,8 @@ func newAgent(rootSDK *GeminiAPI, sdkConfig config.SDKConfiguration, hooks *hook
 	}
 }
 
-// List managed agent definitions
-// Lists all Agents.
+// [Experimental] List managed agent definitions
+// [Experimental] Lists all managed agent definitions. Managed agents are experimental and may change in future versions.
 func (s *Agent) List(ctx context.Context, request *operations.ListAgentsRequest, opts ...operations.Option) (*operations.ListAgentsResponse, error) {
 	globals := operations.ListAgentsGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -350,8 +351,8 @@ func (s *Agent) List(ctx context.Context, request *operations.ListAgentsRequest,
 
 }
 
-// Create a managed agent definition
-// Creates a managed agent definition inline or from an agent template.
+// [Experimental] Create a managed agent definition
+// [Experimental] Creates a managed agent definition inline or from an agent template. Managed agents are experimental and may change in future versions.
 func (s *Agent) Create(ctx context.Context, request operations.CreateAgentRequest, opts ...operations.Option) (*operations.CreateAgentResponse, error) {
 	globals := operations.CreateAgentGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -515,8 +516,8 @@ func (s *Agent) Create(ctx context.Context, request operations.CreateAgentReques
 
 }
 
-// Delete a managed agent definition by ID
-// Deletes an Agent.
+// [Experimental] Delete a managed agent definition by ID
+// [Experimental] Deletes a specific managed agent definition. Managed agents are experimental and may change in future versions.
 func (s *Agent) Delete(ctx context.Context, request operations.DeleteAgentRequest, opts ...operations.Option) (*operations.DeleteAgentResponse, error) {
 	globals := operations.DeleteAgentGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -672,8 +673,8 @@ func (s *Agent) Delete(ctx context.Context, request operations.DeleteAgentReques
 
 }
 
-// Get a managed agent definition by ID
-// Gets a specific Agent.
+// [Experimental] Get a managed agent definition by ID
+// [Experimental] Gets a specific managed agent definition. Managed agents are experimental and may change in future versions.
 func (s *Agent) Get(ctx context.Context, request operations.GetAgentRequest, opts ...operations.Option) (*operations.GetAgentResponse, error) {
 	globals := operations.GetAgentGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -902,8 +903,8 @@ func (s *Agent) Get(ctx context.Context, request operations.GetAgentRequest, opt
 
 }
 
-// Update a managed agent definition by ID
-// Updates an existing Agent.
+// [Experimental] Update a managed agent definition by ID
+// [Experimental] Updates a specific managed agent definition. Managed agents are experimental and may change in future versions.
 func (s *Agent) Update(ctx context.Context, request operations.UpdateAgentRequest, opts ...operations.Option) (*operations.UpdateAgentResponse, error) {
 	globals := operations.UpdateAgentGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,

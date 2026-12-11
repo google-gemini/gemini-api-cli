@@ -36,8 +36,8 @@ var getCmdMeta = []flagutil.FlagMeta{
 func initGetCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "get [id]",
-		Short:   "Get a credential by ID",
-		Long:    "Gets a credential by ID.",
+		Short:   "[Experimental] Get a credential by ID",
+		Long:    "[Experimental] Gets a credential by ID. Credentials are experimental and may change in future versions.",
 		Example: "  gemini-api credentials get --id github-token",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runGetCmd,

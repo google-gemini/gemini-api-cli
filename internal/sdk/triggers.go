@@ -36,7 +36,9 @@ import (
 	"github.com/spyzhov/ajson"
 )
 
-// Triggers - Schedule and manage cron triggers that run managed agents
+// Triggers - [Experimental] Schedule and manage cron triggers that run managed agents.
+//
+// Experimental: Triggers are experimental and may change in future versions.
 type Triggers struct {
 	rootSDK          *GeminiAPI
 	sdkConfiguration config.SDKConfiguration
@@ -51,8 +53,8 @@ func newTriggers(rootSDK *GeminiAPI, sdkConfig config.SDKConfiguration, hooks *h
 	}
 }
 
-// List triggers for a project
-// Lists triggers for a project.
+// [Experimental] List triggers for a project
+// [Experimental] Lists triggers for a project. Triggers are experimental and may change in future versions.
 func (s *Triggers) List(ctx context.Context, request *operations.ListTriggersRequest, opts ...operations.Option) (*operations.ListTriggersResponse, error) {
 	globals := operations.ListTriggersGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -333,8 +335,8 @@ func (s *Triggers) List(ctx context.Context, request *operations.ListTriggersReq
 
 }
 
-// Delete a trigger by ID
-// Deletes a trigger.
+// [Experimental] Delete a trigger by ID
+// [Experimental] Deletes a trigger. Triggers are experimental and may change in future versions.
 func (s *Triggers) Delete(ctx context.Context, request operations.DeleteTriggerRequest, opts ...operations.Option) (*operations.DeleteTriggerResponse, error) {
 	globals := operations.DeleteTriggerGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -490,8 +492,8 @@ func (s *Triggers) Delete(ctx context.Context, request operations.DeleteTriggerR
 
 }
 
-// Get a trigger by ID
-// Gets details of a single trigger.
+// [Experimental] Get a trigger by ID
+// [Experimental] Gets details of a single trigger. Triggers are experimental and may change in future versions.
 func (s *Triggers) Get(ctx context.Context, request operations.GetTriggerRequest, opts ...operations.Option) (*operations.GetTriggerResponse, error) {
 	globals := operations.GetTriggerGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -720,8 +722,8 @@ func (s *Triggers) Get(ctx context.Context, request operations.GetTriggerRequest
 
 }
 
-// Update a trigger by ID
-// Updates a trigger.
+// [Experimental] Update a trigger by ID
+// [Experimental] Updates a trigger. Triggers are experimental and may change in future versions.
 func (s *Triggers) Update(ctx context.Context, request operations.UpdateTriggerRequest, opts ...operations.Option) (*operations.UpdateTriggerResponse, error) {
 	globals := operations.UpdateTriggerGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -885,8 +887,8 @@ func (s *Triggers) Update(ctx context.Context, request operations.UpdateTriggerR
 
 }
 
-// ListExecutions - List executions for a trigger
-// Lists executions for a trigger.
+// ListExecutions - [Experimental] List executions for a trigger
+// [Experimental] Lists executions for a trigger. Triggers are experimental and may change in future versions.
 func (s *Triggers) ListExecutions(ctx context.Context, request operations.ListTriggerExecutionsRequest, opts ...operations.Option) (*operations.ListTriggerExecutionsResponse, error) {
 	globals := operations.ListTriggerExecutionsGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,
@@ -1163,8 +1165,8 @@ func (s *Triggers) ListExecutions(ctx context.Context, request operations.ListTr
 
 }
 
-// Run a trigger immediately
-// Runs a trigger immediately.
+// [Experimental] Run a trigger immediately
+// [Experimental] Runs a trigger immediately. Triggers are experimental and may change in future versions.
 func (s *Triggers) Run(ctx context.Context, request operations.RunTriggerRequest, opts ...operations.Option) (*operations.RunTriggerResponse, error) {
 	globals := operations.RunTriggerGlobals{
 		APIVersion:  s.sdkConfiguration.Globals.APIVersion,

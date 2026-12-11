@@ -317,3 +317,38 @@ func TestRootHelpMissingCredentialHint(t *testing.T) {
 		})
 	}
 }
+
+// TestExperimentalHelpTagging verifies that experimental GAOS command groups
+// and managed-agent commands surface experimental notices in --help.
+func TestExperimentalHelpTagging(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"agent"}, "Managed agents (create/list/get/delete) are experimental and may change in future versions."},
+		{[]string{"agent", "create"}, "[Experimental]"},
+		{[]string{"agent", "list"}, "[Experimental]"},
+		{[]string{"agent", "get"}, "[Experimental]"},
+		{[]string{"agent", "delete"}, "[Experimental]"},
+		{[]string{"triggers"}, "Experimental: Triggers are experimental and may change in future versions."},
+		{[]string{"triggers", "list"}, "[Experimental]"},
+		{[]string{"environments"}, "Experimental: Environments are experimental and may change in future versions."},
+		{[]string{"environments", "create"}, "[Experimental]"},
+		{[]string{"environments", "files"}, "Experimental: Environments are experimental and may change in future versions."},
+		{[]string{"environments", "files", "list"}, "[Experimental]"},
+		{[]string{"credentials"}, "Experimental: Credentials are experimental and may change in future versions."},
+		{[]string{"credentials", "create"}, "[Experimental]"},
+	}
+	for _, tc := range cases {
+		name := strings.Join(tc.args, " ")
+		t.Run(name, func(t *testing.T) {
+			result := runCLI(t, t.TempDir(), nil, append(tc.args, "--help")...)
+			if result.err != nil {
+				t.Fatalf("%s --help failed: %v\nstderr: %s", name, result.err, result.stderr)
+			}
+			if !strings.Contains(result.stdout, tc.want) {
+				t.Errorf("%s --help missing %q:\n%s", name, tc.want, result.stdout)
+			}
+		})
+	}
+}

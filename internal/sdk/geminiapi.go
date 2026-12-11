@@ -84,17 +84,24 @@ type GeminiAPI struct {
 	//
 	// Note: agent IDs and interaction IDs are distinct resources. "agent status"
 	// takes an interaction ID; to inspect an agent definition use "agent get".
+	// Managed agents (create/list/get/delete) are experimental and may change in future versions.
 	Agent *Agent
-	// Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests
+	// [Experimental] Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests.
+	//
+	// Experimental: Credentials are experimental and may change in future versions.
 	Credentials *Credentials
 	Decisions   *Decisions
-	// Manage sandbox environments and inspect environment files
+	// [Experimental] Manage sandbox environments and inspect environment files.
+	//
+	// Experimental: Environments are experimental and may change in future versions.
 	Environments *Environments
 	// Upload, list, inspect, register, and delete files (48-hour retention)
 	Files *Files
 	// Show the curated offline model catalog; list/get query the live API
 	Models *Models
-	// Schedule and manage cron triggers that run managed agents
+	// [Experimental] Schedule and manage cron triggers that run managed agents.
+	//
+	// Experimental: Triggers are experimental and may change in future versions.
 	Triggers *Triggers
 	// Design, replicate, list, inspect, and delete voices
 	Voices *Voices

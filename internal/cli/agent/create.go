@@ -44,8 +44,8 @@ var createCmdMeta = []flagutil.FlagMeta{
 func initCreateCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "create",
-		Short:   "Create a managed agent definition",
-		Long:    "Creates a managed agent definition inline or from an agent template.",
+		Short:   "[Experimental] Create a managed agent definition",
+		Long:    "[Experimental] Creates a managed agent definition inline or from an agent template. Managed agents are experimental and may change in future versions.",
 		Example: "  gemini-api agent create --id research-assistant",
 		Args:    cobra.NoArgs,
 		RunE:    runCreateCmd,

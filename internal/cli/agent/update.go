@@ -44,8 +44,8 @@ var updateCmdMeta = []flagutil.FlagMeta{
 func initUpdateCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "update [id]",
-		Short:   "Update a managed agent definition by ID",
-		Long:    "Updates an existing Agent.",
+		Short:   "[Experimental] Update a managed agent definition by ID",
+		Long:    "[Experimental] Updates a specific managed agent definition. Managed agents are experimental and may change in future versions.",
 		Example: "",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runUpdateCmd,
