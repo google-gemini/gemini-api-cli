@@ -26,7 +26,7 @@ func InitAgentRoot(parent *cobra.Command) error {
 	var AgentCmd = &cobra.Command{
 		Use:         "agent",
 		Short:       "Run interactions with Gemini models or managed agents, and manage agent definitions",
-		Long:        "Run interactions with Gemini models or managed agents, and manage agent definitions.\n\nStart here:\n  gemini-api agent run --help\n\nOther common flows:\n  gemini-api agent create --help   Define a managed agent\n  gemini-api agent status --help   Inspect a background interaction\n\nNote: agent IDs and interaction IDs are distinct resources. \"agent status\"\ntakes an interaction ID; to inspect an agent definition use \"agent get\".",
+		Long:        "Run interactions with Gemini models or managed agents, and manage agent definitions.\n\nStart here:\n  gemini-api agent run --help\n\nOther common flows:\n  gemini-api agent create --help   Define a managed agent\n  gemini-api agent status --help   Inspect a background interaction\n\nNote: agent IDs and interaction IDs are distinct resources. \"agent status\"\ntakes an interaction ID; to inspect an agent definition use \"agent get\".\nManaged agents (create/list/get/delete) are experimental and may change in future versions.",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"speakeasy_cli_group": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
