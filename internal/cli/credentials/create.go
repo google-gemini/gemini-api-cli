@@ -44,8 +44,8 @@ var createCmdMeta = []flagutil.FlagMeta{
 func initCreateCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "create",
-		Short:   "Create a credential",
-		Long:    "Creates a new credential.",
+		Short:   "[Experimental] Create a credential",
+		Long:    "[Experimental] Creates a new credential. Credentials are experimental and may change in future versions.",
 		Example: "  gemini-api credentials create --body '{\"id\":\"github-token\",\"token\":\"YOUR_GITHUB_TOKEN\",\"type\":\"bearer_token\"}'\n  gemini-api credentials create --body '{\"id\":\"search-api-key\",\"injection_location\":\"header\",\"type\":\"environment_variable\",\"value\":\"YOUR_API_KEY\"}'",
 		Args:    cobra.NoArgs,
 		RunE:    runCreateCmd,

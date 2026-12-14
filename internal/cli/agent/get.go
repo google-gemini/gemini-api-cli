@@ -36,8 +36,8 @@ var getCmdMeta = []flagutil.FlagMeta{
 func initGetCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "get [id]",
-		Short:   "Get a managed agent definition by ID",
-		Long:    "Gets a specific Agent.",
+		Short:   "[Experimental] Get a managed agent definition by ID",
+		Long:    "[Experimental] Gets a specific managed agent definition. Managed agents are experimental and may change in future versions.",
 		Example: "  gemini-api agent get --id research-assistant",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runGetCmd,

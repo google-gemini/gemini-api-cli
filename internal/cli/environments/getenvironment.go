@@ -36,8 +36,8 @@ var getEnvironmentCmdMeta = []flagutil.FlagMeta{
 func initGetEnvironmentCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "get [id]",
-		Short:   "Get a sandbox environment by ID",
-		Long:    "Gets an environment.",
+		Short:   "[Experimental] Get a sandbox environment by ID",
+		Long:    "[Experimental] Gets an environment. Environments are experimental and may change in future versions.",
 		Example: "  gemini-api environments get --id env_abc123",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runGetEnvironmentCmd,

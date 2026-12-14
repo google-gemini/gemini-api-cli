@@ -46,8 +46,8 @@ var updateCmdMeta = []flagutil.FlagMeta{
 func initUpdateCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "update [id]",
-		Short:   "Update a credential by ID",
-		Long:    "Updates a credential.",
+		Short:   "[Experimental] Update a credential by ID",
+		Long:    "[Experimental] Updates a credential. Credentials are experimental and may change in future versions.",
 		Example: "  gemini-api credentials update --id github-token --body '{\"token\":\"NEW_GITHUB_TOKEN\",\"type\":\"bearer_token\"}'",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runUpdateCmd,

@@ -24,8 +24,8 @@ import (
 func InitEnvironmentsFilesRoot(parent *cobra.Command) error {
 	var EnvironmentsFilesCmd = &cobra.Command{
 		Use:         "files",
-		Short:       "List and inspect files in an environment's snapshot",
-		Long:        "List and inspect files in an environment's snapshot",
+		Short:       "[Experimental] List and inspect files in an environment's snapshot",
+		Long:        "[Experimental] List and inspect files in an environment's snapshot.\n\nExperimental: Environments are experimental and may change in future versions.",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"speakeasy_cli_group": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {

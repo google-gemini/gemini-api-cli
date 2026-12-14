@@ -36,9 +36,13 @@ import (
 	"github.com/spyzhov/ajson"
 )
 
-// Environments - Manage sandbox environments and inspect environment files
+// Environments - [Experimental] Manage sandbox environments and inspect environment files.
+//
+// Experimental: Environments are experimental and may change in future versions.
 type Environments struct {
-	// List and inspect files in an environment's snapshot
+	// [Experimental] List and inspect files in an environment's snapshot.
+	//
+	// Experimental: Environments are experimental and may change in future versions.
 	Files *EnvironmentsFiles
 
 	rootSDK          *GeminiAPI
@@ -55,8 +59,8 @@ func newEnvironments(rootSDK *GeminiAPI, sdkConfig config.SDKConfiguration, hook
 	}
 }
 
-// ListEnvironments - List sandbox environments
-// Lists environments.
+// ListEnvironments - [Experimental] List sandbox environments
+// [Experimental] Lists environments. Environments are experimental and may change in future versions.
 func (s *Environments) ListEnvironments(ctx context.Context, request *operations.ListEnvironmentsRequest, opts ...operations.Option) (*operations.ListEnvironmentsResponse, error) {
 	globals := operations.ListEnvironmentsGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -334,8 +338,8 @@ func (s *Environments) ListEnvironments(ctx context.Context, request *operations
 
 }
 
-// CreateEnvironment - Create a sandbox environment
-// Creates an environment.
+// CreateEnvironment - [Experimental] Create a sandbox environment
+// [Experimental] Creates an environment. Environments are experimental and may change in future versions.
 func (s *Environments) CreateEnvironment(ctx context.Context, request operations.CreateEnvironmentRequest, opts ...operations.Option) (*operations.CreateEnvironmentResponse, error) {
 	globals := operations.CreateEnvironmentGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -496,8 +500,8 @@ func (s *Environments) CreateEnvironment(ctx context.Context, request operations
 
 }
 
-// DeleteEnvironment - Delete a sandbox environment by ID
-// Deletes an environment.
+// DeleteEnvironment - [Experimental] Delete a sandbox environment by ID
+// [Experimental] Deletes an environment. Environments are experimental and may change in future versions.
 func (s *Environments) DeleteEnvironment(ctx context.Context, request operations.DeleteEnvironmentRequest, opts ...operations.Option) (*operations.DeleteEnvironmentResponse, error) {
 	globals := operations.DeleteEnvironmentGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -650,8 +654,8 @@ func (s *Environments) DeleteEnvironment(ctx context.Context, request operations
 
 }
 
-// GetEnvironment - Get a sandbox environment by ID
-// Gets an environment.
+// GetEnvironment - [Experimental] Get a sandbox environment by ID
+// [Experimental] Gets an environment. Environments are experimental and may change in future versions.
 func (s *Environments) GetEnvironment(ctx context.Context, request operations.GetEnvironmentRequest, opts ...operations.Option) (*operations.GetEnvironmentResponse, error) {
 	globals := operations.GetEnvironmentGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,

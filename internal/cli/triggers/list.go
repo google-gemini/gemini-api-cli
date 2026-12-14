@@ -37,8 +37,8 @@ var listCmdMeta = []flagutil.FlagMeta{
 func initListCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list",
-		Short:   "List triggers for a project",
-		Long:    "Lists triggers for a project.",
+		Short:   "[Experimental] List triggers for a project",
+		Long:    "[Experimental] Lists triggers for a project. Triggers are experimental and may change in future versions.",
 		Example: "  gemini-api triggers list",
 		Args:    cobra.NoArgs,
 		RunE:    runListCmd,

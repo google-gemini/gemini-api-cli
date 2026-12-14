@@ -25,8 +25,8 @@ import (
 func InitEnvironmentsRoot(parent *cobra.Command) error {
 	var EnvironmentsCmd = &cobra.Command{
 		Use:         "environments",
-		Short:       "Manage sandbox environments and inspect environment files",
-		Long:        "Manage sandbox environments and inspect environment files",
+		Short:       "[Experimental] Manage sandbox environments and inspect environment files",
+		Long:        "[Experimental] Manage sandbox environments and inspect environment files.\n\nExperimental: Environments are experimental and may change in future versions.",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"speakeasy_cli_group": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -36,8 +36,8 @@ var deleteCmdMeta = []flagutil.FlagMeta{
 func initDeleteCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "delete [id]",
-		Short:   "Delete a trigger by ID",
-		Long:    "Deletes a trigger.",
+		Short:   "[Experimental] Delete a trigger by ID",
+		Long:    "[Experimental] Deletes a trigger. Triggers are experimental and may change in future versions.",
 		Example: "  gemini-api triggers delete --id TRIGGER_ID",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runDeleteCmd,

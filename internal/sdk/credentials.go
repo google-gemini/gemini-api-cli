@@ -36,7 +36,9 @@ import (
 	"github.com/spyzhov/ajson"
 )
 
-// Credentials - Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests
+// Credentials - [Experimental] Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests.
+//
+// Experimental: Credentials are experimental and may change in future versions.
 type Credentials struct {
 	rootSDK          *GeminiAPI
 	sdkConfiguration config.SDKConfiguration
@@ -51,8 +53,8 @@ func newCredentials(rootSDK *GeminiAPI, sdkConfig config.SDKConfiguration, hooks
 	}
 }
 
-// List credentials
-// Lists credentials.
+// [Experimental] List credentials
+// [Experimental] Lists credentials. Credentials are experimental and may change in future versions.
 func (s *Credentials) List(ctx context.Context, request *operations.ListCredentialsRequest, opts ...operations.Option) (*operations.ListCredentialsResponse, error) {
 	globals := operations.ListCredentialsGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -329,8 +331,8 @@ func (s *Credentials) List(ctx context.Context, request *operations.ListCredenti
 
 }
 
-// Create a credential
-// Creates a new credential.
+// [Experimental] Create a credential
+// [Experimental] Creates a new credential. Credentials are experimental and may change in future versions.
 func (s *Credentials) Create(ctx context.Context, request operations.CreateCredentialRequest, opts ...operations.Option) (*operations.CreateCredentialResponse, error) {
 	globals := operations.CreateCredentialGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -491,8 +493,8 @@ func (s *Credentials) Create(ctx context.Context, request operations.CreateCrede
 
 }
 
-// Delete a credential by ID
-// Deletes a credential.
+// [Experimental] Delete a credential by ID
+// [Experimental] Deletes a credential. Credentials are experimental and may change in future versions.
 func (s *Credentials) Delete(ctx context.Context, request operations.DeleteCredentialRequest, opts ...operations.Option) (*operations.DeleteCredentialResponse, error) {
 	globals := operations.DeleteCredentialGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -645,8 +647,8 @@ func (s *Credentials) Delete(ctx context.Context, request operations.DeleteCrede
 
 }
 
-// Get a credential by ID
-// Gets a credential by ID.
+// [Experimental] Get a credential by ID
+// [Experimental] Gets a credential by ID. Credentials are experimental and may change in future versions.
 func (s *Credentials) Get(ctx context.Context, request operations.GetCredentialRequest, opts ...operations.Option) (*operations.GetCredentialResponse, error) {
 	globals := operations.GetCredentialGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,
@@ -871,8 +873,8 @@ func (s *Credentials) Get(ctx context.Context, request operations.GetCredentialR
 
 }
 
-// Update a credential by ID
-// Updates a credential.
+// [Experimental] Update a credential by ID
+// [Experimental] Updates a credential. Credentials are experimental and may change in future versions.
 func (s *Credentials) Update(ctx context.Context, request operations.UpdateCredentialRequest, opts ...operations.Option) (*operations.UpdateCredentialResponse, error) {
 	globals := operations.UpdateCredentialGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,

@@ -36,8 +36,8 @@ var getCmdMeta = []flagutil.FlagMeta{
 func initGetCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "get [id]",
-		Short:   "Get a trigger by ID",
-		Long:    "Gets details of a single trigger.",
+		Short:   "[Experimental] Get a trigger by ID",
+		Long:    "[Experimental] Gets details of a single trigger. Triggers are experimental and may change in future versions.",
 		Example: "  gemini-api triggers get --id TRIGGER_ID",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runGetCmd,

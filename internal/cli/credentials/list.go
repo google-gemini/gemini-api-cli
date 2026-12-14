@@ -36,8 +36,8 @@ var listCmdMeta = []flagutil.FlagMeta{
 func initListCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "list",
-		Short:   "List credentials",
-		Long:    "Lists credentials.",
+		Short:   "[Experimental] List credentials",
+		Long:    "[Experimental] Lists credentials. Credentials are experimental and may change in future versions.",
 		Example: "  gemini-api credentials list",
 		Args:    cobra.NoArgs,
 		RunE:    runListCmd,

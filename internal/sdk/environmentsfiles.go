@@ -35,7 +35,9 @@ import (
 	"github.com/spyzhov/ajson"
 )
 
-// EnvironmentsFiles - List and inspect files in an environment's snapshot
+// EnvironmentsFiles - [Experimental] List and inspect files in an environment's snapshot.
+//
+// Experimental: Environments are experimental and may change in future versions.
 type EnvironmentsFiles struct {
 	rootSDK          *GeminiAPI
 	sdkConfiguration config.SDKConfiguration
@@ -50,8 +52,8 @@ func newEnvironmentsFiles(rootSDK *GeminiAPI, sdkConfig config.SDKConfiguration,
 	}
 }
 
-// List or inspect files in an environment snapshot
-// Retrieves file metadata or directory contents from an environment's snapshot.
+// [Experimental] List or inspect files in an environment snapshot
+// [Experimental] Retrieves file metadata or directory contents from an environment's snapshot. Environments are experimental and may change in future versions.
 func (s *EnvironmentsFiles) List(ctx context.Context, request operations.GetEnvironmentFilesRequest, opts ...operations.Option) (*operations.GetEnvironmentFilesResponse, error) {
 	globals := operations.GetEnvironmentFilesGlobals{
 		APIVersion: s.sdkConfiguration.Globals.APIVersion,

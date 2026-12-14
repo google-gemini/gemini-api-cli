@@ -38,8 +38,8 @@ var updateCmdMeta = []flagutil.FlagMeta{
 func initUpdateCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "update [id]",
-		Short:   "Update a trigger by ID",
-		Long:    "Updates a trigger.",
+		Short:   "[Experimental] Update a trigger by ID",
+		Long:    "[Experimental] Updates a trigger. Triggers are experimental and may change in future versions.",
 		Example: "",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runUpdateCmd,

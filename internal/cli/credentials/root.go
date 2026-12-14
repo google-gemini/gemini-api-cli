@@ -24,8 +24,8 @@ import (
 func InitCredentialsRoot(parent *cobra.Command) error {
 	var CredentialsCmd = &cobra.Command{
 		Use:         "credentials",
-		Short:       "Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests",
-		Long:        "Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests",
+		Short:       "[Experimental] Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests",
+		Long:        "[Experimental] Manage stored credentials (bearer tokens, OAuth2, environment variables) that agents inject into outgoing HTTP requests.\n\nExperimental: Credentials are experimental and may change in future versions.",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"speakeasy_cli_group": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {

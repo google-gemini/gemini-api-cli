@@ -41,8 +41,8 @@ var createEnvironmentCmdMeta = []flagutil.FlagMeta{
 func initCreateEnvironmentCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "create",
-		Short:   "Create a sandbox environment",
-		Long:    "Creates an environment.",
+		Short:   "[Experimental] Create a sandbox environment",
+		Long:    "[Experimental] Creates an environment. Environments are experimental and may change in future versions.",
 		Example: "  gemini-api environments create",
 		Args:    cobra.NoArgs,
 		RunE:    runCreateEnvironmentCmd,

@@ -36,8 +36,8 @@ var deleteEnvironmentCmdMeta = []flagutil.FlagMeta{
 func initDeleteEnvironmentCmd(parent *cobra.Command) error {
 	var cmd = &cobra.Command{
 		Use:     "delete [id]",
-		Short:   "Delete a sandbox environment by ID",
-		Long:    "Deletes an environment.",
+		Short:   "[Experimental] Delete a sandbox environment by ID",
+		Long:    "[Experimental] Deletes an environment. Environments are experimental and may change in future versions.",
 		Example: "  gemini-api environments delete --id env_abc123",
 		Args:    flagutil.PositionalFlagArgs,
 		RunE:    runDeleteEnvironmentCmd,
