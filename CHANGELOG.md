@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.7.0...v0.8.0) (2026-12-16)
+
+
+### Features
+
+* **envruntime:** add pre-read MaxReadBytes cap to SandboxFS ([0e43ed6](https://github.com/google-gemini/gemini-api-cli/commit/0e43ed631f93b6c25a38bd44dbabb64394accba8))
+* expose "auto" video processing mode in Interactions API SDKs ([f91037c](https://github.com/google-gemini/gemini-api-cli/commit/f91037c98b3bcbae1fa8ef385287fe911207c765))
+* expose `Agent.environment`, `Agent.environment_id`, and `AgentEnvironment` in the GenAI SDKs ([86ec5eb](https://github.com/google-gemini/gemini-api-cli/commit/86ec5eb9e68e0b0731ae874fa5f32117ddf13905))
+* **interactions:** update sdk model enum ([089f6c4](https://github.com/google-gemini/gemini-api-cli/commit/089f6c4e6c88922c1fcad787978348a3d27e9d1e))
+* sync Speakeasy OpenAPI generator to v2.973.0 and regenerate SDKs ([7e61792](https://github.com/google-gemini/gemini-api-cli/commit/7e617922ddb7ffad82b7d272f94967b4dc08b437))
+
+
+### Bug Fixes
+
+* add missing experimental tags for managed agents, triggers, environments, and credentials to match python and TS. ([c2af6be](https://github.com/google-gemini/gemini-api-cli/commit/c2af6be1ceeca61e8d713c64d4ff0848a2b100c2))
+* **interactions:** omit input-only cache_control from Interaction response models ([8b78914](https://github.com/google-gemini/gemini-api-cli/commit/8b78914e07ef6a81c15639c21ae870a66176e049))
+
 ## [0.7.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.6.0...v0.7.0) (2026-12-09)
 
 
