@@ -11,12 +11,11 @@ jobs:
   check-major-approval:
     runs-on: ubuntu-latest
     # Match release-please PRs for major versions (ending with .0.0).
-    # release-please-action with GITHUB_TOKEN opens PRs as github-actions[bot]
-    # on release-please--* branches (and note that GITHUB_TOKEN PRs only trigger
-    # this workflow on pull_request_review events, not on open/synchronize).
+    # release-please-action opens PRs as a `[bot]` identity (the release GitHub
+    # App or github-actions[bot]) on `release-please--*` branches.
     if: >
       (github.event.pull_request.user.login == 'release-please[bot]' ||
-        (github.event.pull_request.user.login == 'github-actions[bot]' &&
+        (endsWith(github.event.pull_request.user.login, '[bot]') &&
           startsWith(github.event.pull_request.head.ref, 'release-please--'))) &&
       endsWith(github.event.pull_request.title, '.0.0')
     permissions:
