@@ -72,7 +72,7 @@ func initIntentCmds(rootCmd *cobra.Command) error {
 		owner.GroupID = "understand"
 	}
 	if owner := findOwningCommand(rootCmd, "decide"); owner == nil {
-		rootCmd.AddCommand(newCustomCmd("decide", "Ask yes/no, pick-one, and rating questions about text or media (gemini-decision-1)", "", "understand"))
+		rootCmd.AddCommand(newCustomCmd("decide", "Ask yes/no, pick-one, and rating questions about text or media (gemini-decision-2)", "", "understand"))
 	} else {
 		owner.GroupID = "understand"
 	}

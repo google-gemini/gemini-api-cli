@@ -150,8 +150,8 @@ func (u Input) MarshalJSON() ([]byte, error) {
 type CreateDecisionRequest struct {
 	// Required. Shared input prefix evaluated once across all decision questions.
 	Input Input `json:"input"`
-	// Required. The name of the Model used for evaluating the decisions (default: gemini-decision-1).
-	Model *string `default:"gemini-decision-1" json:"model"`
+	// Required. The name of the Model used for evaluating the decisions (default: gemini-decision-2).
+	Model *string `default:"gemini-decision-2" json:"model"`
 	// Required. The decision questions to evaluate, keyed by caller-defined unique question
 	// identifiers (at least 1 question).
 	Questions map[string]Question `json:"questions"`

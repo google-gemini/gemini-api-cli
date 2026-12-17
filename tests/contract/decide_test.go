@@ -78,7 +78,7 @@ func TestDecideHelpAndSingleVisibleCommand(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Just works:",
-		"Defaults: model gemini-decision-1",
+		"Defaults: model gemini-decision-2",
 		"Learn: https://aistudio.google.com/docs/decisions-api",
 		`"Is a package clearly visible?"`,
 		`"type":"choice"`,
@@ -184,8 +184,8 @@ func TestDecideYesNoLocalImageDryRun(t *testing.T) {
 		t.Fatalf("unexpected request method/url: %#v", reqObj)
 	}
 	body := reqObj["body"].(map[string]any)
-	if body["model"] != "gemini-decision-1" {
-		t.Errorf("model = %#v, want gemini-decision-1", body["model"])
+	if body["model"] != "gemini-decision-2" {
+		t.Errorf("model = %#v, want gemini-decision-2", body["model"])
 	}
 	inputList, ok := body["input"].([]any)
 	if !ok || len(inputList) != 1 {
@@ -286,8 +286,8 @@ func TestDecideQuestionsFileAndJQ(t *testing.T) {
 	if strings.TrimSpace(res.stdout) != "technical" {
 		t.Errorf("jq output = %q, want \"technical\"", res.stdout)
 	}
-	if gotBody["model"] != "gemini-decision-1" {
-		t.Errorf("model = %#v, want gemini-decision-1", gotBody["model"])
+	if gotBody["model"] != "gemini-decision-2" {
+		t.Errorf("model = %#v, want gemini-decision-2", gotBody["model"])
 	}
 	inputList := gotBody["input"].([]any)
 	if len(inputList) != 1 || inputList[0].(map[string]any)["text"] != "API returns 500 on every call\n" {
@@ -1594,8 +1594,8 @@ func TestDecideSchema(t *testing.T) {
 		}
 	}
 	modelProp, _ := props["model"].(map[string]any)
-	if modelProp["default"] != "gemini-decision-1" {
-		t.Errorf("schema model.default = %#v, want gemini-decision-1", modelProp["default"])
+	if modelProp["default"] != "gemini-decision-2" {
+		t.Errorf("schema model.default = %#v, want gemini-decision-2", modelProp["default"])
 	}
 }
 

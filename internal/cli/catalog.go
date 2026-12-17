@@ -92,8 +92,8 @@ func newModelsCatalogCmd() *cobra.Command {
 				{"value": "gemini-3.5-transcribe", "description": "Gemini 3.5 Transcribe - Low-latency speech-to-text model with utterance-based language detection, speaker diarization, word-level timestamps, and custom vocabulary biasing.", "default": false, "group": "Speech"},
 				{"value": "lyria-3-clip-preview", "description": "Our low-latency, music generation model optimized for high-fidelity audio clips and precise rhythmic control.", "default": false, "group": "Music"},
 				{"value": "lyria-3-pro-preview", "description": "Our advanced, full-song generative model with deep compositional understanding, optimized for precise structural control and complex transitions across diverse musical styles.", "default": false, "group": "Music"},
-				{"value": "lyria-3.5", "description": "Our previous-generation music generation model, optimized for full-length songs with complex structural coherence.", "default": false, "default_for": []string{"music"}, "group": "Music"},
-				{"value": "lyria-4", "description": "Our next-generation music generation model for full-length songs with instrumental audio references and multi-turn editing.", "default": false, "group": "Music"},
+				{"value": "lyria-3.5", "description": "Our previous-generation music generation model, optimized for full-length songs with complex structural coherence.", "default": false, "group": "Music"},
+				{"value": "lyria-4", "description": "Our next-generation music generation model for full-length songs with instrumental audio references and multi-turn editing.", "default": false, "default_for": []string{"music"}, "group": "Music"},
 				{"value": "gemini-robotics-er-1.6-preview", "description": "Gemini Robotics-ER 1.6 Preview", "default": false, "group": "Robotics"},
 				{"value": "gemini-robotics-er-2-preview", "description": "Gemini Robotics Embodied Reasoning 2 Preview", "default": false, "group": "Robotics"},
 				{"value": "gemini-omni-1.2-flash", "description": "Gemini Omni 1.2 Flash - Our latest multimodal model for fast, conversational video generation, editing, and cinematic control.", "default": false, "default_for": []string{"video"}, "group": "Video"},
@@ -147,8 +147,8 @@ func newModelsCatalogCmd() *cobra.Command {
 			fmt.Fprintln(out, "Music:")
 			fmt.Fprintf(out, "  %-42s %s\n", "lyria-3-clip-preview", "Our low-latency, music generation model optimized for high-fidelity audio clips and precise rhythmic control.")
 			fmt.Fprintf(out, "  %-42s %s\n", "lyria-3-pro-preview", "Our advanced, full-song generative model with deep compositional understanding, optimized for precise structural control and complex transitions across diverse musical styles.")
-			fmt.Fprintf(out, "  %-42s %s\n", "lyria-3.5 (default: music)", "Our previous-generation music generation model, optimized for full-length songs with complex structural coherence.")
-			fmt.Fprintf(out, "  %-42s %s\n", "lyria-4", "Our next-generation music generation model for full-length songs with instrumental audio references and multi-turn editing.")
+			fmt.Fprintf(out, "  %-42s %s\n", "lyria-3.5", "Our previous-generation music generation model, optimized for full-length songs with complex structural coherence.")
+			fmt.Fprintf(out, "  %-42s %s\n", "lyria-4 (default: music)", "Our next-generation music generation model for full-length songs with instrumental audio references and multi-turn editing.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "Robotics:")
 			fmt.Fprintf(out, "  %-42s %s\n", "gemini-robotics-er-1.6-preview", "Gemini Robotics-ER 1.6 Preview")
