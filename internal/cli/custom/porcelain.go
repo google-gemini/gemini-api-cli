@@ -47,7 +47,7 @@ import (
 const (
 	defaultTextModel       = "gemini-4-neon"
 	defaultDecisionModel   = "gemini-decision-2"
-	defaultTranscribeModel = "gemini-3.5-transcribe"
+	defaultTranscribeModel = "gemini-transcribe-1"
 	defaultTTSModel        = "gemini-3.8-flash-tts"
 	defaultTTSVoice        = "Kore"
 )

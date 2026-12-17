@@ -265,10 +265,10 @@ func TestAnalyzeRequestBody(t *testing.T) {
 	}
 }
 
-// annotatedTranscript is a gemini-3.5-transcribe response: the transcript text
-// plus word_info annotations whose byte indices point into it. The word texts
-// carry no punctuation, so the artifact only has it if segments are cut from
-// the response text.
+// annotatedTranscript is a dedicated transcribe model response: the transcript
+// text plus word_info annotations whose byte indices point into it. The word
+// texts carry no punctuation, so the artifact only has it if segments are cut
+// from the response text.
 const annotatedTranscript = `{
 	"id": "interactions/tx-1",
 	"status": "completed",
@@ -295,7 +295,7 @@ func wordInfoInteraction(text string, words ...string) string {
 }
 
 // TestTranscribeDedicatedModelRequestAndArtifact pins the default
-// gemini-3.5-transcribe path: audio-only input block (no text prompt),
+// gemini-transcribe-1 path: audio-only input block (no text prompt),
 // generation_config.transcription_config, word_info annotation formatting across
 // md/text/json/srt, and automatic fallback to gemini-4-neon for video inputs.
 func TestTranscribeDedicatedModelRequestAndArtifact(t *testing.T) {
@@ -392,8 +392,8 @@ func TestTranscribeDedicatedModelRequestAndArtifact(t *testing.T) {
 				t.Fatalf("transcribe failed: %v\nstderr: %s", result.err, result.stderr)
 			}
 			body := stub.requestBody(t)
-			if body["model"] != "gemini-3.5-transcribe" {
-				t.Errorf("model = %v, want gemini-3.5-transcribe", body["model"])
+			if body["model"] != "gemini-transcribe-1" {
+				t.Errorf("model = %v, want gemini-transcribe-1", body["model"])
 			}
 			assertNotStored(t, body)
 			if _, hasFormat := body["response_format"]; hasFormat {
@@ -481,7 +481,7 @@ func TestTranscribeDedicatedModelRequestAndArtifact(t *testing.T) {
 			models = append(models, model)
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			if model == "gemini-3.5-transcribe" {
+			if model == "gemini-transcribe-1" {
 				fmt.Fprint(w, annotatedTranscript)
 				return
 			}
@@ -499,8 +499,8 @@ func TestTranscribeDedicatedModelRequestAndArtifact(t *testing.T) {
 		mu.Lock()
 		gotModels := fmt.Sprint(models)
 		mu.Unlock()
-		if gotModels != "[gemini-3.5-transcribe gemini-4-neon]" {
-			t.Errorf("request models = %s, want [gemini-3.5-transcribe gemini-4-neon]", gotModels)
+		if gotModels != "[gemini-transcribe-1 gemini-4-neon]" {
+			t.Errorf("request models = %s, want [gemini-transcribe-1 gemini-4-neon]", gotModels)
 		}
 		var envelope struct {
 			Model   string `json:"model"`
@@ -511,16 +511,16 @@ func TestTranscribeDedicatedModelRequestAndArtifact(t *testing.T) {
 		if err := json.Unmarshal([]byte(result.stdout), &envelope); err != nil {
 			t.Fatalf("decode envelope: %v\n%s", err, result.stdout)
 		}
-		if envelope.Model != "gemini-3.5-transcribe" || len(envelope.Results) != 2 ||
-			envelope.Results[0].Model != "gemini-3.5-transcribe" || envelope.Results[1].Model != "gemini-4-neon" {
-			t.Errorf("envelope = %+v, want per-result models [gemini-3.5-transcribe gemini-4-neon]", envelope)
+		if envelope.Model != "gemini-transcribe-1" || len(envelope.Results) != 2 ||
+			envelope.Results[0].Model != "gemini-transcribe-1" || envelope.Results[1].Model != "gemini-4-neon" {
+			t.Errorf("envelope = %+v, want per-result models [gemini-transcribe-1 gemini-4-neon]", envelope)
 		}
 	})
 
 	t.Run("explicit transcribe model rejects video input before sending a request", func(t *testing.T) {
 		stub := newInteractionStub(t, completedInteraction("unreachable", ""))
 		video := writeTempFile(t, "clip.mp4", "video")
-		result := runCLI(t, t.TempDir(), nil, append(plainArgs(stub.URL), "transcribe", "-m", "gemini-3.5-transcribe", "-i", video)...)
+		result := runCLI(t, t.TempDir(), nil, append(plainArgs(stub.URL), "transcribe", "-m", "gemini-transcribe-1", "-i", video)...)
 		if code := exitCode(t, result); code != 2 {
 			t.Errorf("exit code = %d, want 2\nstderr: %s", code, result.stderr)
 		}
@@ -576,7 +576,7 @@ func TestTranscribeDedicatedModelRejectsUnusableAnnotations(t *testing.T) {
 
 // TestTranscribeDedicatedModelEdgeCases pins the transcribe-model behaviors
 // around a usable response: non-completed interactions, missing word_info for
-// md, the 30-minute hint on a rejected request, the WebM hint on the video
+// md, the duration-limit hint on a rejected request, the WebM hint on the video
 // fallback, and the video fallback for structured formats.
 func TestTranscribeDedicatedModelEdgeCases(t *testing.T) {
 	t.Run("non-completed interaction is a runtime error", func(t *testing.T) {
@@ -612,7 +612,7 @@ func TestTranscribeDedicatedModelEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("a rejected request with speakers or timestamps hints at the 30-minute cap", func(t *testing.T) {
+	t.Run("a rejected request hints at the model's documented duration cap", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
@@ -624,8 +624,40 @@ func TestTranscribeDedicatedModelEdgeCases(t *testing.T) {
 		if code := exitCode(t, result); code == 0 {
 			t.Fatalf("transcribe unexpectedly succeeded\nstderr: %s", result.stderr)
 		}
-		if !strings.Contains(result.stderr, "--no-speakers --no-timestamps") {
-			t.Errorf("stderr = %q, want the 30-minute remediation hint", result.stderr)
+		if !strings.Contains(result.stderr, "15 minutes") || !strings.Contains(result.stderr, "--no-speakers") || strings.Contains(result.stderr, "--no-timestamps") {
+			t.Errorf("stderr = %q, want the 15-minute --no-speakers remediation hint without --no-timestamps", result.stderr)
+		}
+
+		noSpeakers := runCLI(t, t.TempDir(), nil, append(plainArgs(server.URL), "transcribe", "-i", audio, "--no-speakers")...)
+		if code := exitCode(t, noSpeakers); code == 0 {
+			t.Fatalf("transcribe --no-speakers unexpectedly succeeded\nstderr: %s", noSpeakers.stderr)
+		}
+		if strings.Contains(noSpeakers.stderr, "15 minutes") || strings.Contains(noSpeakers.stderr, "30 minutes") {
+			t.Errorf("stderr = %q, want no diarization duration hint when --no-speakers is set", noSpeakers.stderr)
+		}
+
+		legacy := runCLI(t, t.TempDir(), nil, append(plainArgs(server.URL), "transcribe", "-m", "gemini-3.5-transcribe", "-i", audio)...)
+		if code := exitCode(t, legacy); code == 0 {
+			t.Fatalf("transcribe -m gemini-3.5-transcribe unexpectedly succeeded\nstderr: %s", legacy.stderr)
+		}
+		if !strings.Contains(legacy.stderr, "30 minutes") || !strings.Contains(legacy.stderr, "--no-speakers --no-timestamps") {
+			t.Errorf("stderr = %q, want the 30-minute remediation hint for gemini-3.5-transcribe", legacy.stderr)
+		}
+
+		legacyTimestampsOnly := runCLI(t, t.TempDir(), nil, append(plainArgs(server.URL), "transcribe", "-m", "gemini-3.5-transcribe", "-i", audio, "--no-speakers")...)
+		if code := exitCode(t, legacyTimestampsOnly); code == 0 {
+			t.Fatalf("transcribe -m gemini-3.5-transcribe --no-speakers unexpectedly succeeded\nstderr: %s", legacyTimestampsOnly.stderr)
+		}
+		if !strings.Contains(legacyTimestampsOnly.stderr, "30 minutes") || !strings.Contains(legacyTimestampsOnly.stderr, "--no-speakers --no-timestamps") {
+			t.Errorf("stderr = %q, want the 30-minute remediation hint for gemini-3.5-transcribe with timestamps only", legacyTimestampsOnly.stderr)
+		}
+
+		other := runCLI(t, t.TempDir(), nil, append(plainArgs(server.URL), "transcribe", "-m", "gemini-transcribe-live-1", "-i", audio)...)
+		if code := exitCode(t, other); code == 0 {
+			t.Fatalf("transcribe -m gemini-transcribe-live-1 unexpectedly succeeded\nstderr: %s", other.stderr)
+		}
+		if strings.Contains(other.stderr, "15 minutes") || strings.Contains(other.stderr, "30 minutes") {
+			t.Errorf("stderr = %q, want no model-specific duration hint for other transcribe models", other.stderr)
 		}
 	})
 
@@ -654,8 +686,8 @@ func TestTranscribeDedicatedModelEdgeCases(t *testing.T) {
 		}
 		parts := override.inputParts(t)
 		overrideBody := override.requestBody(t)
-		if overrideBody["model"] != "gemini-3.5-transcribe" || parts[0]["type"] != "audio" || parts[0]["mime_type"] != "audio/webm" {
-			t.Errorf("model = %v, parts = %v; want gemini-3.5-transcribe with an audio/webm block", overrideBody["model"], parts)
+		if overrideBody["model"] != "gemini-transcribe-1" || parts[0]["type"] != "audio" || parts[0]["mime_type"] != "audio/webm" {
+			t.Errorf("model = %v, parts = %v; want gemini-transcribe-1 with an audio/webm block", overrideBody["model"], parts)
 		}
 	})
 
@@ -689,8 +721,8 @@ func TestTranscribeDedicatedModelEdgeCases(t *testing.T) {
 	})
 }
 
-// TestModelsCatalogListsTranscribe pins gemini-3.5-transcribe in the offline
-// model catalog, under Speech.
+// TestModelsCatalogListsTranscribe pins gemini-transcribe-1 and
+// gemini-3.5-transcribe in the offline model catalog, under Speech.
 func TestModelsCatalogListsTranscribe(t *testing.T) {
 	human := runCLI(t, t.TempDir(), nil, "models")
 	if human.err != nil {
@@ -700,16 +732,20 @@ func TestModelsCatalogListsTranscribe(t *testing.T) {
 	if i := strings.Index(speech, "\n\n"); i >= 0 {
 		speech = speech[:i]
 	}
-	if !strings.Contains(speech, "gemini-3.5-transcribe") {
-		t.Errorf("Speech group does not list gemini-3.5-transcribe:\n%s", human.stdout)
+	for _, want := range []string{"gemini-transcribe-1", "gemini-3.5-transcribe"} {
+		if !strings.Contains(speech, want) {
+			t.Errorf("Speech group does not list %s:\n%s", want, human.stdout)
+		}
 	}
 
 	machine := runCLI(t, t.TempDir(), nil, "models", "--output-format", "json")
 	if machine.err != nil {
 		t.Fatalf("models --output-format json failed: %v\nstderr: %s", machine.err, machine.stderr)
 	}
-	if !strings.Contains(machine.stdout, `"gemini-3.5-transcribe"`) || !strings.Contains(machine.stdout, `"Speech"`) {
-		t.Errorf("JSON catalog is missing gemini-3.5-transcribe in Speech:\n%s", machine.stdout)
+	for _, want := range []string{`"gemini-transcribe-1"`, `"gemini-3.5-transcribe"`} {
+		if !strings.Contains(machine.stdout, want) || !strings.Contains(machine.stdout, `"Speech"`) {
+			t.Errorf("JSON catalog is missing %s in Speech:\n%s", want, machine.stdout)
+		}
 	}
 }
 

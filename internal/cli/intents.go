@@ -77,7 +77,7 @@ func initIntentCmds(rootCmd *cobra.Command) error {
 		owner.GroupID = "understand"
 	}
 	if owner := findOwningCommand(rootCmd, "transcribe"); owner == nil {
-		rootCmd.AddCommand(newCustomCmd("transcribe", "Audio/video → text (timestamps, captions) (gemini-3.5-transcribe)", "", "understand"))
+		rootCmd.AddCommand(newCustomCmd("transcribe", "Audio/video → text (timestamps, captions) (gemini-transcribe-1)", "", "understand"))
 	} else {
 		owner.GroupID = "understand"
 	}

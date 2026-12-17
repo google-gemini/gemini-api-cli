@@ -228,16 +228,16 @@ func runTranscribe(cmd *cobra.Command, args []string) error {
 }
 
 // isTranscribeModel reports whether model is a dedicated speech-to-text model
-// (gemini-3.5-transcribe and its successors), which take audio plus
-// generation_config.transcription_config rather than a transcription prompt.
-// The substring match deliberately covers future *-transcribe releases and
-// "models/"-prefixed names.
+// (gemini-transcribe-1, gemini-3.5-transcribe, and their successors), which take
+// audio plus generation_config.transcription_config rather than a transcription
+// prompt. The substring match deliberately covers future *-transcribe* releases
+// and "models/"-prefixed names.
 func isTranscribeModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "transcribe")
 }
 
 // transcribeModelForSource selects the effective model for an input source.
-// Dedicated speech-to-text models (like gemini-3.5-transcribe) only accept
+// Dedicated speech-to-text models (like gemini-transcribe-1) only accept
 // audio inputs, so video inputs fall back to defaultTextModel unless --model
 // was set explicitly.
 func transcribeModelForSource(model string, modelChanged bool, mimeType string) string {
@@ -254,16 +254,32 @@ func transcribeModelForSource(model string, modelChanged bool, mimeType string) 
 const webmAudioHint = "For an audio-only WebM recording, pass --mime-type audio/webm"
 
 // transcribeRequestError adds remediation to a request a dedicated transcribe
-// model rejected (HTTP 400) while diarization or word timestamps were on. The
-// transcription docs limit those features to 30 minutes of audio; the live API
-// has been seen to accept somewhat longer input, so the hint is conditional.
+// model rejected (HTTP 400) while diarization or word timestamps were on.
+// gemini-3.5-transcribe limits both features to 30 minutes of audio;
+// gemini-transcribe-1 supports up to 8 hours for transcription and word-level
+// timestamps, and limits speaker diarization to 15 minutes. The live API has
+// been seen to accept somewhat longer input, so the hint is conditional.
 func transcribeRequestError(err error, model string, speakers, timestamps bool) error {
 	if !isTranscribeModel(model) || (!speakers && !timestamps) || httpStatusOf(err) != http.StatusBadRequest {
 		return err
 	}
-	return porcelainError{error: err, hints: []string{
-		"If the recording is over 30 minutes (the documented limit for " + model + " with speaker labels or timestamps), split it, or re-run with --no-speakers --no-timestamps or --model " + defaultTextModel,
-	}}
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/") {
+	case "gemini-3.5-transcribe":
+		return porcelainError{error: err, hints: []string{
+			"If the recording is over 30 minutes (the documented limit for " + model + " with speaker labels or timestamps), split it, or re-run with --no-speakers --no-timestamps or --model " + defaultTextModel,
+		}}
+	case "gemini-transcribe-1":
+		if !speakers {
+			return err
+		}
+		return porcelainError{error: err, hints: []string{
+			"If the recording is over 15 minutes (the documented limit for " + model + " with speaker labels), split it, or re-run with --no-speakers (timestamps support up to 8 hours) or --model " + defaultTextModel,
+		}}
+	default:
+		// Avoid claiming a specific documented duration cap for Live or future
+		// transcribe models whose limits may differ.
+		return err
+	}
 }
 
 // httpStatusOf returns the HTTP status of an API error, or 0.

@@ -575,7 +575,7 @@ func TestIntentBlankModelFlagRejected(t *testing.T) {
 		}{
 			{args: []string{"tts", "hello", "-m", ""}, wantModel: "gemini-3.8-flash-tts"},
 			{args: []string{"analyze", "what is this", "-i", audioPath, "-m", "   "}, wantModel: "gemini-4-neon"},
-			{args: []string{"transcribe", "-i", audioPath, "-m", ""}, wantModel: "gemini-3.5-transcribe"},
+			{args: []string{"transcribe", "-i", audioPath, "-m", ""}, wantModel: "gemini-transcribe-1"},
 		} {
 			res := runCLI(t, dir, nil, intentDryRunArgs(tc.args...)...)
 			if res.err != nil {
