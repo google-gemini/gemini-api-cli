@@ -22,6 +22,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,10 @@ const (
 
 	// MaxToolResultWireBytes bounds a single serialized ClientEvent below MaxGRPCFrameBytes.
 	MaxToolResultWireBytes = MaxGRPCFrameBytes - 4096
+
+	// maxConcurrentBatches bounds how many batches of shell commands of one interaction stream
+	// run at the same time. Further ones wait for a free slot, and so do the batches behind them.
+	maxConcurrentBatches = 16
 )
 
 // PullWorkerConfig configures a PullWorker for single-node polling, active-lease renewal, or one-shot serve execution.
@@ -537,7 +542,22 @@ func (w *PullWorker) ExecuteLease(ctx context.Context, lease *LeasedInteraction)
 	return fmt.Errorf("exceeded max stream reconnect attempts (%d) for interaction %q", w.maxReconnects, lease.InteractionID)
 }
 
-func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream, state *sessionState) (bool, error) {
+// classify reports whether handleServerEvent answers ev (a function call, a tool call step, or a
+// hook request when hooks are configured) and whether that call is a shell command.
+func (w *PullWorker) classify(ev *ServerEvent) (call, command bool) {
+	p := ev.Payload
+	switch {
+	case p == nil:
+		return false, false
+	case p.FunctionCall != nil:
+		return true, isShellTool(p.FunctionCall.Name)
+	case p.Step != nil && p.Step.ToolCall != nil && p.Step.ToolCall.FunctionCall != nil:
+		return true, isShellTool(p.Step.ToolCall.FunctionCall.Name)
+	}
+	return p.CallHookRequest != nil && w.hooks != nil, false
+}
+
+func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream, state *sessionState) (reconnect bool, err error) {
 	var sendMu sync.Mutex
 	sendBatch := func(sendCtx context.Context, batch *ClientEventBatch) error {
 		sendMu.Lock()
@@ -574,8 +594,87 @@ func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream
 		defer stopHeartbeat()
 	}
 
+	// A batch whose calls are all shell commands is answered on its own goroutine, so that a long
+	// command does not hold up the batches behind it. Every other batch is answered on this loop,
+	// so that file calls and hooks keep the order in which they arrive; they do not wait for a
+	// command that is still running. A command runs on ctx and runs to completion whatever happens
+	// to the stream: when the server replays its call after a reconnect, it is answered from the
+	// replay cache instead of running twice.
+	var (
+		wg       sync.WaitGroup
+		slots    = make(chan struct{}, maxConcurrentBatches)
+		recvSeq  = state.ackSeq() // highest ServerEvent.SeqNum received; guarded by state.mu
+		inFlight []int64          // recvSeq before each batch not yet answered, oldest first; guarded by state.mu
+		sendErr  error            // first failed send of an answer, which ends the stream; guarded by sendMu
+	)
+	recvCtx, stopRecv := context.WithCancel(ctx)
+	defer func() {
+		wg.Wait()
+		stopRecv()
+		// A send that failed is reported, so that a stream does not end well with a result
+		// undelivered. The loop's own reason comes first: a reconnect that the server asked for,
+		// or an error of Recv other than the cancellation that the failed send caused.
+		if sendErr != nil && !reconnect && (err == nil || errors.Is(err, context.Canceled) && ctx.Err() == nil) {
+			err = sendErr
+		}
+	}()
+
+	// answer runs the calls of batch and sends their results. Client sequence numbers are assigned
+	// and sent under sendMu, so that they increase on the wire. The acknowledgement stops before
+	// the oldest batch not yet answered: the server would not replay a call that it covered.
+	answer := func(batch *ServerEventBatch, floor int64) error {
+		var payloads []*EventPayload
+		for _, ev := range batch.Events {
+			if ev == nil {
+				continue
+			}
+			if respPayload := w.handleServerEvent(ctx, ev, state); respPayload != nil {
+				payloads = append(payloads, respPayload)
+			}
+		}
+
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		if sendErr != nil {
+			return sendErr
+		}
+		state.mu.Lock()
+		// Batches without numbered events share a floor; removing either one is the same.
+		i := slices.Index(inFlight, floor)
+		inFlight = slices.Delete(inFlight, i, i+1)
+		pendingAck := recvSeq
+		if len(inFlight) > 0 {
+			pendingAck = inFlight[0]
+		}
+		ackUpdated := pendingAck > state.lastAckSeq
+		startClientSeq := state.nextClientSeq
+		var outEvents []*ClientEvent
+		for _, respPayload := range payloads {
+			outEvents = append(outEvents, &ClientEvent{
+				SeqNum:          state.nextClientSeq,
+				TimestampMicros: time.Now().UnixMicro(),
+				Payload:         respPayload,
+			})
+			state.nextClientSeq++
+		}
+		state.mu.Unlock()
+
+		if len(outEvents) == 0 && !ackUpdated {
+			return nil
+		}
+		if err := sendClientEventsChunked(ctx, stream.Send, pendingAck, outEvents, startClientSeq, state); err != nil {
+			sendErr = err
+			stopRecv()
+			return err
+		}
+		state.mu.Lock()
+		state.lastAckSeq = pendingAck
+		state.mu.Unlock()
+		return nil
+	}
+
 	for {
-		batch, err := stream.Recv(ctx)
+		batch, err := stream.Recv(recvCtx)
 		if errors.Is(err, io.EOF) {
 			return false, nil
 		}
@@ -584,6 +683,9 @@ func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream
 		}
 
 		if batch.InteractionReconnected != nil {
+			// The handshake renumbers client events. It normally comes first; if batches are
+			// running, their replies keep the numbers that precede it.
+			wg.Wait()
 			state.mu.Lock()
 			if batch.InteractionReconnected.NextInputSeqNum > state.nextClientSeq {
 				state.nextClientSeq = batch.InteractionReconnected.NextInputSeqNum
@@ -592,40 +694,45 @@ func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream
 		}
 
 		state.mu.Lock()
-		pendingAck := state.lastAckSeq
-		startClientSeq := state.nextClientSeq
-		state.mu.Unlock()
-
-		var outEvents []*ClientEvent
-		ackUpdated := false
+		nextSeq := state.nextClientSeq
+		idle := len(inFlight) == 0
+		floor := recvSeq
+		var calls int64
+		commands := true // whether every call of the batch is a shell command
 		for _, ev := range batch.Events {
 			if ev == nil {
 				continue
 			}
-			if ev.SeqNum > pendingAck {
-				pendingAck = ev.SeqNum
-				ackUpdated = true
-			}
-			if respPayload := w.handleServerEvent(ctx, ev, state); respPayload != nil {
-				state.mu.Lock()
-				seq := state.nextClientSeq
-				state.nextClientSeq++
-				state.mu.Unlock()
-				outEvents = append(outEvents, &ClientEvent{
-					SeqNum:          seq,
-					TimestampMicros: time.Now().UnixMicro(),
-					Payload:         respPayload,
-				})
+			recvSeq = max(recvSeq, ev.SeqNum)
+			if call, command := w.classify(ev); call {
+				calls++
+				commands = commands && command
 			}
 		}
+		inFlight = append(inFlight, floor)
+		state.mu.Unlock()
 
-		if len(outEvents) > 0 || ackUpdated {
-			if err := sendClientEventsChunked(ctx, sendBatch, pendingAck, outEvents, startClientSeq, state); err != nil {
-				return false, err
-			}
-			state.mu.Lock()
-			state.lastAckSeq = pendingAck
-			state.mu.Unlock()
+		// A Yield ends the stream when this worker has nothing left to send: no batch is still
+		// running, and the batch has no calls or NextInputSeqNum already counts their replies (a
+		// replay). Otherwise replies are still to come: the server acts on them and yields again.
+		disconnect := batch.Yield != nil && idle && (calls == 0 || batch.Yield.NextInputSeqNum >= nextSeq+calls)
+		// A batch that ends the stream is answered here, after the batches still running.
+		last := batch.InteractionCompleted != nil || batch.ReconnectionRequired != nil || disconnect
+		if calls > 0 && commands && !last {
+			slots <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-slots }()
+				_ = answer(batch, floor)
+			})
+			continue
+		}
+		if last {
+			wg.Wait()
+		}
+		// A server that asks for a new stream may already have closed this one: a result that
+		// cannot be sent is then answered from the replay cache after the reconnect.
+		if err := answer(batch, floor); err != nil && batch.ReconnectionRequired == nil {
+			return false, err
 		}
 
 		if batch.InteractionCompleted != nil {
@@ -636,23 +743,17 @@ func (w *PullWorker) consumeStream(ctx context.Context, stream InteractionStream
 		if batch.ReconnectionRequired != nil {
 			return true, nil
 		}
-		if batch.Yield != nil {
-			state.mu.Lock()
-			nextSeq := state.nextClientSeq
-			lastAck := state.lastAckSeq
-			state.mu.Unlock()
-			if len(outEvents) == 0 || batch.Yield.NextInputSeqNum >= nextSeq {
-				stopHeartbeat()
-				_ = sendBatch(ctx, &ClientEventBatch{
-					AckOutputSeqNum: lastAck,
-					Disconnect:      &DisconnectEvent{},
-				})
-				_ = closeSend()
-				drainCtx, cancelDrain := context.WithTimeout(ctx, 2*time.Second)
-				defer cancelDrain()
-				_, _ = stream.Recv(drainCtx)
-				return false, nil
-			}
+		if disconnect {
+			stopHeartbeat()
+			_ = sendBatch(ctx, &ClientEventBatch{
+				AckOutputSeqNum: state.ackSeq(),
+				Disconnect:      &DisconnectEvent{},
+			})
+			_ = closeSend()
+			drainCtx, cancelDrain := context.WithTimeout(ctx, 2*time.Second)
+			defer cancelDrain()
+			_, _ = stream.Recv(drainCtx)
+			return false, nil
 		}
 	}
 }

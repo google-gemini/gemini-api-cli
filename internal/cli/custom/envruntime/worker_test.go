@@ -1130,3 +1130,651 @@ func (s *ctxBlockingStream) Recv(ctx context.Context) (*ServerEventBatch, error)
 
 func (s *ctxBlockingStream) CloseSend() error { return nil }
 func (s *ctxBlockingStream) Close() error     { return nil }
+
+// chanInteractionStream is an InteractionStream that the test drives through channels. It records
+// Send calls that overlap and Send calls made after CloseSend or Close.
+type chanInteractionStream struct {
+	recvCh  chan *ServerEventBatch // unbuffered: deliver returns once the worker has received the batch
+	sentCh  chan *ClientEventBatch
+	sendFn  func() error // when set, its error fails Send
+	recvErr func() error // when set, gives what Recv returns once recvCh is closed, instead of io.EOF
+
+	connectReq ConnectInteractionRequest // the request that this stream was connected with
+
+	mu         sync.Mutex
+	inSend     bool
+	concurrent bool
+	closed     bool
+	sendAfter  bool
+}
+
+func newChanInteractionStream() *chanInteractionStream {
+	return &chanInteractionStream{
+		recvCh: make(chan *ServerEventBatch),
+		sentCh: make(chan *ClientEventBatch, 64),
+	}
+}
+
+func (s *chanInteractionStream) Send(ctx context.Context, batch *ClientEventBatch) error {
+	s.mu.Lock()
+	s.concurrent = s.concurrent || s.inSend
+	s.sendAfter = s.sendAfter || s.closed
+	s.inSend = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inSend = false
+		s.mu.Unlock()
+	}()
+
+	if s.sendFn != nil {
+		if err := s.sendFn(); err != nil {
+			return err
+		}
+	}
+	select {
+	case s.sentCh <- batch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *chanInteractionStream) Recv(ctx context.Context) (*ServerEventBatch, error) {
+	select {
+	case b, ok := <-s.recvCh:
+		if !ok {
+			if s.recvErr != nil {
+				return nil, s.recvErr()
+			}
+			return nil, io.EOF
+		}
+		return b, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *chanInteractionStream) CloseSend() error { return s.Close() }
+
+func (s *chanInteractionStream) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	return nil
+}
+
+// deliver hands batch to the worker, or fails the test if the worker does not receive it.
+func (s *chanInteractionStream) deliver(t *testing.T, batch *ServerEventBatch) {
+	t.Helper()
+	select {
+	case s.recvCh <- batch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("worker did not receive %+v", batch)
+	}
+}
+
+// checkSends fails the test if Send calls overlapped or one was made after CloseSend or Close.
+func (s *chanInteractionStream) checkSends(t *testing.T) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.concurrent || s.sendAfter {
+		t.Errorf("stream.Send: overlapping calls = %v, call after close = %v, want neither", s.concurrent, s.sendAfter)
+	}
+}
+
+// slowShell is a shell whose "slow" command runs until release is closed or its context ends.
+type slowShell struct {
+	started chan struct{} // closed when "slow" first starts
+	release chan struct{}
+	runs    atomic.Int32 // times "slow" ran
+	others  atomic.Int32 // times another command ran
+}
+
+func newSlowShell() *slowShell {
+	return &slowShell{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (s *slowShell) exec(ctx context.Context, cmd, _ string, _ time.Duration) (string, string, int, error) {
+	if cmd != "slow" {
+		s.others.Add(1)
+		return "ran:" + cmd, "", 0, nil
+	}
+	if s.runs.Add(1) == 1 {
+		close(s.started)
+	}
+	select {
+	case <-s.release:
+		return "slow_done", "", 0, nil
+	case <-ctx.Done():
+		return "", "", -1, ctx.Err()
+	}
+}
+
+// serveOnStreams serves one interaction over streams, one per connection attempt, and returns the
+// channel that receives the result of ServeInteraction.
+func serveOnStreams(ctx context.Context, cfg PullWorkerConfig, streams ...*chanInteractionStream) <-chan error {
+	var attempts atomic.Int32
+	cfg.Client = &fakeEnvClient{
+		connectFn: func(_ context.Context, req *ConnectInteractionRequest) (InteractionStream, error) {
+			s := streams[attempts.Add(1)-1]
+			s.connectReq = *req
+			return s, nil
+		},
+	}
+	cfg.Logger = log.New(io.Discard, "", 0)
+	done := make(chan error, 1)
+	go func() {
+		done <- NewPullWorker(cfg).ServeInteraction(ctx, LeasedInteraction{InteractionID: "int_concurrent"})
+	}()
+	return done
+}
+
+func callBatch(seq int64, callID, name string, args map[string]any) *ServerEventBatch {
+	return &ServerEventBatch{Events: []*ServerEvent{{
+		SeqNum:  seq,
+		Payload: &EventPayload{FunctionCall: &FunctionCallEvent{CallID: callID, Name: name, Arguments: args}},
+	}}}
+}
+
+func bashBatch(seq int64, callID, command string) *ServerEventBatch {
+	return callBatch(seq, callID, "execute_bash", map[string]any{"command": command})
+}
+
+// appendBatch is a write_to_file call that appends line to the file "log".
+func appendBatch(seq int64, callID, line string) *ServerEventBatch {
+	return callBatch(seq, callID, "write_to_file", map[string]any{"TargetFile": "log", "CodeContent": line, "Append": true})
+}
+
+// receive returns the next value of ch, or fails the test if none arrives.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
+}
+
+// checkResult fails the test unless got is only the successful result of callID, sent with the
+// given client SeqNum and AckOutputSeqNum.
+func checkResult(t *testing.T, got *ClientEventBatch, callID string, seq, ack int64) {
+	t.Helper()
+	if got.Disconnect != nil || len(got.Events) != 1 || got.Events[0].Payload.FunctionResult == nil {
+		t.Fatalf("sent batch = %+v, want only the FunctionResult of %q", got, callID)
+	}
+	if res := got.Events[0].Payload.FunctionResult; res.CallID != callID || res.IsError {
+		t.Errorf("sent FunctionResult = %+v, want the successful result of %q", res, callID)
+	}
+	if got.Events[0].SeqNum != seq || got.AckOutputSeqNum != ack {
+		t.Errorf("result of %q: (SeqNum, AckOutputSeqNum) = (%d, %d), want (%d, %d)", callID, got.Events[0].SeqNum, got.AckOutputSeqNum, seq, ack)
+	}
+}
+
+func TestPullWorkerAnswersBatchesBehindSlowCommand(t *testing.T) {
+	rootDir := t.TempDir()
+	shell := newSlowShell()
+	stream := newChanInteractionStream()
+	done := serveOnStreams(t.Context(), PullWorkerConfig{
+		Tools:     NewToolDispatcher(ToolDispatcherConfig{FS: NewSandboxFS(rootDir, rootDir), ShellExec: shell.exec}),
+		NoRetries: true,
+	}, stream)
+
+	// A slow command, in a batch whose Yield is stale because the result is still to come.
+	slow := callBatch(1, "call_slow", "run_command", map[string]any{"command": "slow"})
+	slow.Yield = &YieldEvent{NextInputSeqNum: 1}
+	stream.deliver(t, slow)
+	receive(t, shell.started, "the slow command to start")
+
+	// A write and a read are answered while it runs. Neither acknowledges past the running call.
+	stream.deliver(t, callBatch(2, "call_write", "write_to_file", map[string]any{
+		"TargetFile":  "transcript.jsonl",
+		"CodeContent": "{\"step\":1}\n",
+		"Append":      true,
+	}))
+	checkResult(t, receive(t, stream.sentCh, "the write_to_file result"), "call_write", 1, 0)
+	stream.deliver(t, callBatch(3, "call_read", "view_file", map[string]any{"path": "transcript.jsonl"}))
+	read := receive(t, stream.sentCh, "the view_file result")
+	checkResult(t, read, "call_read", 2, 0)
+	if res, _ := read.Events[0].Payload.FunctionResult.Result.(map[string]any); res["content"] != "{\"step\":1}\n" {
+		t.Errorf("view_file result = %#v, want the content written by write_to_file", read.Events[0].Payload.FunctionResult.Result)
+	}
+
+	// The result of the slow command acknowledges all three events.
+	close(shell.release)
+	checkResult(t, receive(t, stream.sentCh, "the slow command result"), "call_slow", 3, 3)
+
+	close(stream.recvCh)
+	if err := receive(t, done, "ServeInteraction to return"); err != nil {
+		t.Errorf("ServeInteraction() = %v, want nil", err)
+	}
+	stream.checkSends(t)
+}
+
+func TestPullWorkerNumbersConcurrentRepliesInSendOrder(t *testing.T) {
+	stream := newChanInteractionStream()
+	done := serveOnStreams(t.Context(), PullWorkerConfig{
+		Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: newSlowShell().exec}),
+		NoRetries: true,
+	}, stream)
+
+	// More batches than run at once, delivered without waiting for their results.
+	const batches = 3 * maxConcurrentBatches
+	for seq := int64(1); seq <= batches; seq++ {
+		stream.deliver(t, bashBatch(seq, "", "fast"))
+	}
+	var ack int64
+	for seq := int64(1); seq <= batches; seq++ {
+		got := receive(t, stream.sentCh, "a result")
+		if len(got.Events) != 1 || got.Events[0].SeqNum != seq || got.AckOutputSeqNum < ack {
+			t.Fatalf("sent batch %d = %+v, want one event with SeqNum %d and an AckOutputSeqNum of at least %d", seq, got, seq, ack)
+		}
+		ack = got.AckOutputSeqNum
+	}
+	if ack != batches {
+		t.Errorf("last AckOutputSeqNum = %d, want %d", ack, batches)
+	}
+
+	close(stream.recvCh)
+	if err := receive(t, done, "ServeInteraction to return"); err != nil {
+		t.Errorf("ServeInteraction() = %v, want nil", err)
+	}
+	stream.checkSends(t)
+}
+
+func TestPullWorkerBoundsConcurrentCommands(t *testing.T) {
+	started := make(chan struct{}, maxConcurrentBatches+1)
+	release := make(chan struct{})
+	stream := newChanInteractionStream()
+	done := serveOnStreams(t.Context(), PullWorkerConfig{
+		Tools: NewToolDispatcher(ToolDispatcherConfig{
+			ShellExec: func(ctx context.Context, _, _ string, _ time.Duration) (string, string, int, error) {
+				started <- struct{}{}
+				select {
+				case <-release:
+					return "", "", 0, nil
+				case <-ctx.Done():
+					return "", "", -1, ctx.Err()
+				}
+			},
+		}),
+		NoRetries: true,
+	}, stream)
+
+	// One command more than may run at once: the last one waits for a slot.
+	for seq := int64(1); seq <= maxConcurrentBatches+1; seq++ {
+		stream.deliver(t, bashBatch(seq, "", "blocked"))
+	}
+	for range maxConcurrentBatches {
+		receive(t, started, "a command to start")
+	}
+	select {
+	case <-started:
+		t.Fatalf("a command started while %d were running", maxConcurrentBatches)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release <- struct{}{}
+	receive(t, started, "the last command to start")
+
+	close(release)
+	for range maxConcurrentBatches + 1 {
+		receive(t, stream.sentCh, "a result")
+	}
+	close(stream.recvCh)
+	if err := receive(t, done, "ServeInteraction to return"); err != nil {
+		t.Errorf("ServeInteraction() = %v, want nil", err)
+	}
+	stream.checkSends(t)
+}
+
+func TestPullWorkerKeepsFileCallsInArrivalOrder(t *testing.T) {
+	rootDir := t.TempDir()
+	stream := newChanInteractionStream()
+	done := serveOnStreams(t.Context(), PullWorkerConfig{
+		Tools:     NewToolDispatcher(ToolDispatcherConfig{FS: NewSandboxFS(rootDir, rootDir)}),
+		NoRetries: true,
+	}, stream)
+
+	// Appends to one file, delivered without waiting for their results.
+	const appends = 3 * maxConcurrentBatches
+	var want strings.Builder
+	for seq := int64(1); seq <= appends; seq++ {
+		line := strings.Repeat("x", int(seq)) + "\n"
+		want.WriteString(line)
+		stream.deliver(t, appendBatch(seq, "", line))
+	}
+	for seq := int64(1); seq <= appends; seq++ {
+		checkResult(t, receive(t, stream.sentCh, "a write_to_file result"), "", seq, seq)
+	}
+	stream.deliver(t, callBatch(appends+1, "c_read", "view_file", map[string]any{"path": "log"}))
+	read := receive(t, stream.sentCh, "the view_file result")
+	checkResult(t, read, "c_read", appends+1, appends+1)
+	if res, _ := read.Events[0].Payload.FunctionResult.Result.(map[string]any); res["content"] != want.String() {
+		t.Errorf("file content = %q, want the lines in the order of their calls", res["content"])
+	}
+
+	close(stream.recvCh)
+	if err := receive(t, done, "ServeInteraction to return"); err != nil {
+		t.Errorf("ServeInteraction() = %v, want nil", err)
+	}
+	stream.checkSends(t)
+}
+
+func TestPullWorkerAnswersMixedBatchOnReceiveLoop(t *testing.T) {
+	rootDir := t.TempDir()
+	shell := newSlowShell()
+	stream := newChanInteractionStream()
+	done := serveOnStreams(t.Context(), PullWorkerConfig{
+		Tools:     NewToolDispatcher(ToolDispatcherConfig{FS: NewSandboxFS(rootDir, rootDir), ShellExec: shell.exec}),
+		NoRetries: true,
+	}, stream)
+
+	// A command and a file write in one batch.
+	mixed := bashBatch(1, "c_slow", "slow")
+	mixed.Events = append(mixed.Events, appendBatch(2, "c_first", "first\n").Events...)
+	stream.deliver(t, mixed)
+	receive(t, shell.started, "the slow command to start")
+
+	// The batch stays on the receive loop: the next write is not received before it is answered.
+	select {
+	case stream.recvCh <- appendBatch(3, "c_second", "second\n"):
+		t.Fatal("the next batch was received while the mixed batch was being answered")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(shell.release)
+	if got := receive(t, stream.sentCh, "the results of the mixed batch"); len(got.Events) != 2 || got.AckOutputSeqNum != 2 {
+		t.Fatalf("sent batch = %+v, want the two results of the mixed batch with AckOutputSeqNum 2", got)
+	}
+
+	close(stream.recvCh)
+	if err := receive(t, done, "ServeInteraction to return"); err != nil {
+		t.Errorf("ServeInteraction() = %v, want nil", err)
+	}
+	stream.checkSends(t)
+}
+
+func TestPullWorkerWithRunningCall(t *testing.T) {
+	t.Run("context_cancel_stops_the_call", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := serveOnStreams(ctx, PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		stream.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		cancel()
+		if err := receive(t, done, "ServeInteraction to return"); !errors.Is(err, context.Canceled) {
+			t.Errorf("ServeInteraction() = %v, want context.Canceled", err)
+		}
+		stream.checkSends(t)
+	})
+
+	t.Run("failed_send_is_returned", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		sendErr := errors.New("stream send broken")
+		stream.sendFn = func() error { return sendErr }
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		stream.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		stream.deliver(t, bashBatch(2, "c_fast", "fast"))
+		close(shell.release)
+		if err := receive(t, done, "ServeInteraction to return"); !errors.Is(err, sendErr) {
+			t.Errorf("ServeInteraction() = %v, want %v", err, sendErr)
+		}
+		stream.checkSends(t)
+	})
+
+	t.Run("failed_send_does_not_rerun_the_call_after_reconnect", func(t *testing.T) {
+		shell := newSlowShell()
+		broken, next := newChanInteractionStream(), newChanInteractionStream()
+		sendFailed := make(chan struct{})
+		var sends atomic.Int32
+		broken.sendFn = func() error {
+			if sends.Add(1) == 1 {
+				close(sendFailed)
+			}
+			return errors.New("transient send failure")
+		}
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:                NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			RetryConnectErrors:   true,
+			MaxReconnectAttempts: 2,
+		}, broken, next)
+
+		// The result of c_fast fails to send while c_slow is still running.
+		broken.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		broken.deliver(t, bashBatch(2, "c_fast", "fast"))
+		receive(t, sendFailed, "the c_fast result to fail to send")
+		close(shell.release)
+
+		// The server replays the calls that were not acknowledged. Their results come from the
+		// replay cache.
+		next.deliver(t, bashBatch(1, "c_slow", "slow"))
+		checkResult(t, receive(t, next.sentCh, "the replayed c_slow result"), "c_slow", 1, 1)
+		next.deliver(t, bashBatch(2, "c_fast", "fast"))
+		checkResult(t, receive(t, next.sentCh, "the replayed c_fast result"), "c_fast", 2, 2)
+		next.deliver(t, &ServerEventBatch{InteractionCompleted: &InteractionCompletedEvent{}})
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		if got := shell.runs.Load(); got != 1 {
+			t.Errorf("slow command ran %d times, want 1", got)
+		}
+		if got := sends.Load(); got != 1 {
+			t.Errorf("Send calls on the failed stream = %d, want 1", got)
+		}
+	})
+
+	t.Run("result_already_sent_is_sent_again_after_reconnect", func(t *testing.T) {
+		shell := newSlowShell()
+		broken, next := newChanInteractionStream(), newChanInteractionStream()
+		var lost atomic.Bool
+		broken.sendFn = func() error {
+			if lost.Load() {
+				return errors.New("connection lost")
+			}
+			return nil
+		}
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:                NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			RetryConnectErrors:   true,
+			MaxReconnectAttempts: 2,
+		}, broken, next)
+
+		// The result of c_fast is sent while c_slow runs, so it does not acknowledge the call.
+		broken.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		broken.deliver(t, bashBatch(2, "c_fast", "fast"))
+		checkResult(t, receive(t, broken.sentCh, "the c_fast result"), "c_fast", 1, 0)
+		lost.Store(true)
+		close(shell.release)
+
+		// The worker reconnects with nothing acknowledged, and the server replays both calls.
+		// Neither command runs again; the result of c_fast is sent a second time.
+		next.deliver(t, bashBatch(1, "c_slow", "slow"))
+		checkResult(t, receive(t, next.sentCh, "the replayed c_slow result"), "c_slow", 2, 1)
+		next.deliver(t, bashBatch(2, "c_fast", "fast"))
+		checkResult(t, receive(t, next.sentCh, "the c_fast result again"), "c_fast", 3, 2)
+		next.deliver(t, &ServerEventBatch{InteractionCompleted: &InteractionCompletedEvent{}})
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		if req := next.connectReq; req.AckOutputSeqNum != 0 || req.NextOutputSeqNum != 1 {
+			t.Errorf("reconnect request: (AckOutputSeqNum, NextOutputSeqNum) = (%d, %d), want (0, 1)", req.AckOutputSeqNum, req.NextOutputSeqNum)
+		}
+		if slow, fast := shell.runs.Load(), shell.others.Load(); slow != 1 || fast != 1 {
+			t.Errorf("commands ran (slow, fast) = (%d, %d) times, want (1, 1)", slow, fast)
+		}
+	})
+
+	t.Run("receive_error_is_returned_over_a_later_send_error", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		recvErr := errors.New("stream receive broken")
+		recvFailed := make(chan struct{})
+		stream.recvErr = func() error {
+			close(recvFailed)
+			return recvErr
+		}
+		// The result of the command fails to send, after the receive has failed.
+		stream.sendFn = func() error {
+			<-recvFailed
+			return errors.New("stream send broken")
+		}
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		stream.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		close(shell.release)
+		close(stream.recvCh)
+		if err := receive(t, done, "ServeInteraction to return"); !errors.Is(err, recvErr) {
+			t.Errorf("ServeInteraction() = %v, want %v", err, recvErr)
+		}
+		stream.checkSends(t)
+	})
+
+	t.Run("reconnection_required_reconnects_after_a_failed_send", func(t *testing.T) {
+		shell := newSlowShell()
+		closed, next := newChanInteractionStream(), newChanInteractionStream()
+		closed.sendFn = func() error { return errors.New("stream closed by the server") }
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:                NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			MaxReconnectAttempts: 2,
+		}, closed, next)
+
+		// The server asks for a new stream while c_slow runs, and its result then fails to send.
+		closed.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		closed.deliver(t, &ServerEventBatch{ReconnectionRequired: &ReconnectionRequiredEvent{}})
+		close(shell.release)
+
+		// The worker reconnects, although it does not retry errors, and answers from the replay cache.
+		next.deliver(t, bashBatch(1, "c_slow", "slow"))
+		checkResult(t, receive(t, next.sentCh, "the replayed c_slow result"), "c_slow", 1, 1)
+		next.deliver(t, &ServerEventBatch{InteractionCompleted: &InteractionCompletedEvent{}})
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		if got := shell.runs.Load(); got != 1 {
+			t.Errorf("slow command ran %d times, want 1", got)
+		}
+	})
+
+	t.Run("interaction_completed_waits_for_the_call", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		stream.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		stream.deliver(t, &ServerEventBatch{InteractionCompleted: &InteractionCompletedEvent{}})
+		close(shell.release)
+
+		checkResult(t, receive(t, stream.sentCh, "the c_slow result"), "c_slow", 1, 1)
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		stream.checkSends(t)
+	})
+
+	t.Run("end_of_stream_waits_for_the_call", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		stream.deliver(t, bashBatch(1, "c_slow", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		close(stream.recvCh)
+		select {
+		case err := <-done:
+			t.Fatalf("ServeInteraction() = %v while the call was still running", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		close(shell.release)
+
+		checkResult(t, receive(t, stream.sentCh, "the c_slow result"), "c_slow", 1, 1)
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		stream.checkSends(t)
+	})
+}
+
+func TestPullWorkerYield(t *testing.T) {
+	t.Run("while_a_call_runs_does_not_disconnect", func(t *testing.T) {
+		shell := newSlowShell()
+		stream := newChanInteractionStream()
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: shell.exec}),
+			NoRetries: true,
+		}, stream)
+
+		// A Yield arrives while c1 runs. The empty batch after it is received only once the
+		// worker has handled the Yield.
+		stream.deliver(t, bashBatch(1, "c1", "slow"))
+		receive(t, shell.started, "the slow command to start")
+		stream.deliver(t, &ServerEventBatch{Yield: &YieldEvent{NextInputSeqNum: 1}})
+		stream.deliver(t, &ServerEventBatch{})
+		close(shell.release)
+		checkResult(t, receive(t, stream.sentCh, "the c1 result"), "c1", 1, 1)
+
+		// The stream is still open for the next call.
+		stream.deliver(t, bashBatch(2, "c2", "fast"))
+		checkResult(t, receive(t, stream.sentCh, "the c2 result"), "c2", 2, 2)
+
+		// With no call running, a Yield disconnects.
+		stream.deliver(t, &ServerEventBatch{Yield: &YieldEvent{NextInputSeqNum: 3}})
+		if got := receive(t, stream.sentCh, "the Disconnect"); got.Disconnect == nil {
+			t.Errorf("sent batch = %+v, want a Disconnect", got)
+		}
+		close(stream.recvCh)
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		stream.checkSends(t)
+	})
+
+	t.Run("that_counts_the_reply_disconnects_after_it", func(t *testing.T) {
+		stream := newChanInteractionStream()
+		done := serveOnStreams(t.Context(), PullWorkerConfig{
+			Tools:     NewToolDispatcher(ToolDispatcherConfig{ShellExec: newSlowShell().exec}),
+			NoRetries: true,
+		}, stream)
+
+		// NextInputSeqNum 2 says that the server already has the reply to c1, as in a replay.
+		batch := bashBatch(1, "c1", "fast")
+		batch.Yield = &YieldEvent{NextInputSeqNum: 2}
+		stream.deliver(t, batch)
+		checkResult(t, receive(t, stream.sentCh, "the c1 result"), "c1", 1, 1)
+		if got := receive(t, stream.sentCh, "the Disconnect"); got.Disconnect == nil {
+			t.Errorf("sent batch = %+v, want a Disconnect", got)
+		}
+		close(stream.recvCh)
+		if err := receive(t, done, "ServeInteraction to return"); err != nil {
+			t.Errorf("ServeInteraction() = %v, want nil", err)
+		}
+		stream.checkSends(t)
+	})
+}

@@ -24,6 +24,8 @@ import (
 )
 
 // ShellExecFunc executes a shell command and returns stdout, stderr, exitCode, and any execution error.
+// PullWorker may run several commands of one interaction at the same time, so a ShellExecFunc must be
+// safe for concurrent use.
 type ShellExecFunc func(ctx context.Context, command, workDir string, timeout time.Duration) (string, string, int, error)
 
 // ToolDispatcherConfig configures built-in sandbox tool dispatch.
@@ -48,12 +50,22 @@ func NewToolDispatcher(cfg ToolDispatcherConfig) *ToolDispatcher {
 	return &ToolDispatcher{cfg: cfg}
 }
 
+// isShellTool reports whether Dispatch runs toolName as a shell command.
+func isShellTool(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "execute_bash", "run_command", "run_shell_command", "bash", "shell":
+		return true
+	}
+	return false
+}
+
 // Dispatch executes toolName with args and returns the structured JSON-like map result and isError flag.
 func (d *ToolDispatcher) Dispatch(ctx context.Context, toolName string, args map[string]any) (map[string]any, bool) {
+	if isShellTool(toolName) {
+		return d.toolExecuteBash(ctx, args)
+	}
 	normalized := strings.ToLower(strings.TrimSpace(toolName))
 	switch normalized {
-	case "execute_bash", "run_command", "run_shell_command", "bash", "shell":
-		return d.toolExecuteBash(ctx, args)
 	case "view_file", "read_file":
 		return d.dispatchFS(func() (map[string]any, bool) { return d.toolViewFile(args) })
 	case "write_to_file", "write_file":
