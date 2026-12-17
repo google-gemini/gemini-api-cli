@@ -94,7 +94,7 @@ gemini-api generate "Hello from my agent"
 
 ### 2. Give your agent instructions
 
-Install the `gemini-api-cli` [agent skill](https://github.com/google-gemini/gemini-skills/tree/main/skills/gemini-api-cli), which ships inside the binary. In a terminal the command asks which agents to install for (Antigravity, Gemini CLI, Claude Code, Codex, Cursor and more) and whether to install into this project or your home directory:
+Install the `gemini-api-cli` [agent skill](https://github.com/google-gemini/gemini-skills/tree/main/skills/gemini-api-cli), which ships inside the binary. In a terminal the command asks which agents to install for (Antigravity, Claude Code, Codex, Cursor, and more) and whether to install into this project or your home directory:
 
 ```bash
 # Pick agents and location interactively
