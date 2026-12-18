@@ -1,0 +1,8 @@
+# Code owners for google-gemini/gemini-api-cli.
+* @google-gemini/genai-sdk-team
+
+# Release-please files (mirrors per-file OWNERS in Piper): allow either team
+# (including the SDK release rotation and FREEZE_APPROVERS) to approve release PRs.
+/.release-please-manifest.json @google-gemini/genai-sdk-team @google-gemini/vertex-sdk-team
+/CHANGELOG.md @google-gemini/genai-sdk-team @google-gemini/vertex-sdk-team
+/internal/sdk/sdkinternal/hooks/useragent.go @google-gemini/genai-sdk-team @google-gemini/vertex-sdk-team
