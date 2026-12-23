@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.8.0...v0.9.0) (2026-12-23)
+
+
+### Features
+
+* add prompt_cache_key support to v1beta Interactions API ([6b0ec20](https://github.com/google-gemini/gemini-api-cli/commit/6b0ec203c814ab68bc1d7d33f64f0123e3dc0182))
+* **interactions:** update sdk model enum ([06f6f30](https://github.com/google-gemini/gemini-api-cli/commit/06f6f30a842b047f7836052374d57ae7d9e93ce2))
+
 ## [0.8.0](https://github.com/google-gemini/gemini-api-cli/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
