@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -2065,6 +2066,8 @@ type imageTargetBackup struct {
 	targetPath    string
 	backupPath    string
 	symlinkTarget string
+	origPerm      os.FileMode
+	preservePerm  bool
 	isSymlink     bool
 	existed       bool
 }
@@ -2172,7 +2175,7 @@ func writeMultiImageArtifacts(cmd *cobra.Command, parsed map[string]any, blocks 
 		mimeType, _ := block["mime_type"].(string)
 		mimeType = strings.TrimSpace(mimeType)
 
-		tmp, tmpErr := os.CreateTemp(targetDir, ".artifact-*")
+		tmp, tmpErr := createStagedImageTemp(targetDir)
 		if tmpErr != nil {
 			cleanupAll()
 			return fmt.Errorf("cannot create temporary artifact in %s: %w", targetDir, tmpErr)
@@ -2201,11 +2204,6 @@ func writeMultiImageArtifacts(cmd *cobra.Command, parsed map[string]any, blocks 
 			}
 			if writeErr == nil && mimeType == "" && imageExtensionFromMIME(contentType) != "" {
 				mimeType = baseMediaType(contentType)
-			}
-		}
-		if writeErr == nil {
-			if chmodErr := tmp.Chmod(0o644); chmodErr != nil {
-				writeErr = fmt.Errorf("cannot set permissions on temporary image: %w", chmodErr)
 			}
 		}
 		closeErr := tmp.Close()
@@ -2495,7 +2493,25 @@ func commitExplicitImageBatch(outFlag string, staged []stagedImageArtifact) ([]s
 			cleanupBackups()
 			return nil, fmt.Errorf("cannot prepare atomic overwrite of %s: %w", target, bakErr)
 		}
-		backups[i] = imageTargetBackup{targetPath: target, backupPath: bakPath, existed: true}
+		backups[i] = imageTargetBackup{
+			targetPath:   target,
+			backupPath:   bakPath,
+			origPerm:     info.Mode().Perm(),
+			preservePerm: true,
+			existed:      true,
+		}
+	}
+
+	// Preserve existing regular-file permissions before touching any destination
+	// path so new outputs keep the caller's umask while overwrites do not widen
+	// restrictive modes such as 0600.
+	for i := range paths {
+		if backups[i].preservePerm {
+			if chmodErr := chmodStagedRegularFile(staged[i].tempPath, backups[i].origPerm); chmodErr != nil {
+				cleanupBackups()
+				return nil, fmt.Errorf("cannot preserve permissions on %s: %w", paths[i], chmodErr)
+			}
+		}
 	}
 
 	for i := range paths {
@@ -2521,17 +2537,81 @@ func commitExplicitImageBatch(outFlag string, staged []stagedImageArtifact) ([]s
 	return paths, nil
 }
 
-func backupRegularTarget(target string, info os.FileInfo) (string, error) {
-	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, ".artifact-bak-*")
-	if err != nil {
+// createStagedImageTemp creates an exclusive temporary artifact file in dir
+// with base mode 0o644 so the OS applies the process umask atomically at open
+// time without an explicit Chmod that would bypass restrictive umasks.
+func createStagedImageTemp(dir string) (*os.File, error) {
+	for range 64 {
+		suffix, err := randomTempHex()
+		if err != nil {
+			return nil, err
+		}
+		candidate := filepath.Join(dir, ".artifact-"+suffix)
+		f, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return f, nil
+		}
+		if os.IsExist(err) {
+			continue
+		}
+		return nil, err
+	}
+	return nil, fmt.Errorf("could not allocate temporary artifact in %s", dir)
+}
+
+func randomTempHex() (string, error) {
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
 		return "", err
 	}
-	bakPath := tmp.Name()
-	_ = tmp.Close()
-	_ = os.Remove(bakPath)
-	if linkErr := os.Link(target, bakPath); linkErr == nil {
-		return bakPath, nil
+	return fmt.Sprintf("%x", buf[:]), nil
+}
+
+func chmodStagedRegularFile(path string, perm os.FileMode) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("staged artifact %s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(linfo, finfo) {
+		return fmt.Errorf("staged artifact %s changed before setting permissions", path)
+	}
+	return f.Chmod(perm)
+}
+
+func backupRegularTarget(target string, info os.FileInfo) (string, error) {
+	dir := filepath.Dir(target)
+	var bakPath string
+	for range 64 {
+		suffix, err := randomTempHex()
+		if err != nil {
+			return "", err
+		}
+		candidate := filepath.Join(dir, ".artifact-bak-"+suffix)
+		if linkErr := os.Link(target, candidate); linkErr == nil {
+			return candidate, nil
+		} else if os.IsExist(linkErr) {
+			continue
+		}
+		bakPath = candidate
+		break
+	}
+	if bakPath == "" {
+		return "", fmt.Errorf("could not allocate temporary backup in %s", dir)
 	}
 	in, err := os.Open(target)
 	if err != nil {
@@ -2546,6 +2626,13 @@ func backupRegularTarget(target string, info os.FileInfo) (string, error) {
 		_ = out.Close()
 		_ = os.Remove(bakPath)
 		return "", err
+	}
+	if runtime.GOOS != "windows" {
+		if err := out.Chmod(info.Mode().Perm()); err != nil {
+			_ = out.Close()
+			_ = os.Remove(bakPath)
+			return "", err
+		}
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(bakPath)
