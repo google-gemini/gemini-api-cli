@@ -358,6 +358,17 @@ func TestDetectMIME(t *testing.T) {
 		{"clip.mp3", "Audio/WAV", "audio/wav"},
 		{"scan.TIFF", "", "image/tiff"},
 		{"clip.mkv", "", "video/x-matroska"},
+		// Office and OpenDocument types resolve from the built-in table, not the host's mime database.
+		{"memo.doc", "", "application/msword"},
+		{"memo.DOCX", "", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+		{"memo.dotx", "", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"},
+		{"memo.odt", "", "application/vnd.oasis.opendocument.text"},
+		{"deck.ppt", "", "application/vnd.ms-powerpoint"},
+		{"deck.pptx", "", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+		{"deck.odp", "", "application/vnd.oasis.opendocument.presentation"},
+		{"sheet.xls", "", "application/vnd.ms-excel"},
+		{"sheet.xlsx", "", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+		{"sheet.ods", "", "application/vnd.oasis.opendocument.spreadsheet"},
 		{"noext", "", ""},
 	}
 	for _, tt := range tests {
@@ -383,6 +394,8 @@ func TestContentClassOf(t *testing.T) {
 		{"application/pdf", contentDocument, true},
 		// CSV is a document by enum even though it is textual.
 		{"text/csv", contentDocument, true},
+		{"application/vnd.openxmlformats-officedocument.wordprocessingml.document", contentDocument, true},
+		{"application/vnd.oasis.opendocument.spreadsheet", contentDocument, true},
 		{"text/plain", contentText, true},
 		{"text/x-go", contentText, true},
 		{"application/json", contentText, true},
@@ -3236,5 +3249,18 @@ func TestWrapVersionOutputSubstitutesReleaseVersion(t *testing.T) {
 				t.Errorf("replaceExactVersion(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestRemoteMIMEHintListsOfficeTypes pins that the hint for an uploaded file
+// of an unsupported type names every document family the API accepts.
+func TestRemoteMIMEHintListsOfficeTypes(t *testing.T) {
+	err := checkRemoteMIME("text/plain", "input", analyzePolicy)
+	pe, ok := err.(porcelainError)
+	if !ok {
+		t.Fatalf("checkRemoteMIME = %v, want a usage error", err)
+	}
+	if hints := strings.Join(pe.hints, "\n"); !strings.Contains(hints, "Office and OpenDocument") {
+		t.Errorf("hints = %q, want Office and OpenDocument named", hints)
 	}
 }

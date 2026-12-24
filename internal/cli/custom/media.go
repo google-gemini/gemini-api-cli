@@ -124,7 +124,19 @@ var mimeByExtension = map[string]string{
 	".mpeg": "video/mpeg", ".mpg": "video/mpeg", ".flv": "video/x-flv",
 	".wmv": "video/wmv", ".3gp": "video/3gpp",
 	".pdf": "application/pdf", ".csv": "text/csv",
-	".txt": "text/plain", ".md": "text/markdown",
+	// Office and OpenDocument files, pinned here so detection does not depend
+	// on the host's mime database (absent in minimal containers).
+	".doc":  "application/msword",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+	".odt":  "application/vnd.oasis.opendocument.text",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".odp":  "application/vnd.oasis.opendocument.presentation",
+	".xls":  "application/vnd.ms-excel",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	".txt":  "text/plain", ".md": "text/markdown",
 	".html": "text/html", ".htm": "text/html", ".xml": "text/xml", ".json": "application/json",
 	".js": "text/javascript", ".ts": "text/x-typescript",
 	".py": "text/x-python", ".go": "text/x-go", ".css": "text/css", ".yaml": "text/yaml", ".yml": "text/yaml",
@@ -181,7 +193,8 @@ var textApplicationMIME = map[string]bool{
 
 // contentClassOf picks the content block for a MIME type and reports whether
 // the API accepts that exact type there. The image, audio, video, and document
-// blocks each publish a closed mime_type enum (documents are only PDF and CSV);
+// blocks each publish a closed mime_type enum (documents are PDF, CSV, and the
+// Office and OpenDocument formats);
 // every other textual type is sent as a text block, which carries no MIME type.
 // Anything else falls to the document block with sendable=false.
 func contentClassOf(mimeType string) (class contentClass, sendable bool) {
@@ -463,7 +476,7 @@ func checkLocalFile(path, mimeOverride, ref string, policy mediaPolicy) (int64, 
 	class, sendable := contentClassOf(mimeType)
 	if !sendable {
 		return 0, "", usageError(fmt.Sprintf("%s: MIME type %s is not accepted by the Interactions API", ref, mimeType),
-			"Supported inputs: images, audio, video, PDF, CSV, and text files; convert the file, or pass --mime-type if the detection is wrong")
+			"Supported inputs: images, audio, video, PDF, CSV, Office and OpenDocument files, and text files; convert the file, or pass --mime-type if the detection is wrong")
 	}
 	if err := policy.checkClass(mimeType, ref); err != nil {
 		return 0, "", err
@@ -685,7 +698,7 @@ func checkRemoteMIME(mimeType, ref string, policy mediaPolicy) error {
 	}
 	if class, sendable := contentClassOf(mimeType); !sendable || class == contentText {
 		return usageError(fmt.Sprintf("%s: MIME type %s cannot be referenced by URI in the Interactions API", ref, mimeType),
-			"Supported uploaded inputs: images, audio, video, PDF, and CSV; pass text files as local paths, or --mime-type if the stored type is wrong")
+			"Supported uploaded inputs: images, audio, video, PDF, CSV, and Office and OpenDocument files; pass text files as local paths, or --mime-type if the stored type is wrong")
 	}
 	return policy.checkClass(mimeType, ref)
 }
